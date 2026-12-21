@@ -1,0 +1,17 @@
+/* Eyes float on their own, no card. Light ink plus a soft dark halo reads
+   on both light and dark screens. */
+.eyes-row {
+  display: flex;
+  align-items: center;
+}
+
+.eye {
+  flex: none;
+  height: auto;
+  overflow: visible;
+}
+
+.eye g {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Blink animation preview</title>
+    <style>
+      /* The page under the overlay: real reading text, so you judge the
+         animation against what people actually look at. */
+      body.preview {
+        pointer-events: auto;
+        user-select: auto;
+        overflow: auto;
+        background: #f6f7f9;
+        color: #22262e;
+        font: 17px/1.6 system-ui, sans-serif;
+      }
+      main { max-width: 64ch; margin: 0 auto; padding: 2rem 1.25rem 6rem; }
+      .controls { display: grid; gap: .75rem; padding: 1rem; border: 1px solid #d5d9e0; border-radius: 8px; background: #fff; }
+      .controls label { display: grid; gap: .25rem; font-size: .9rem; }
+      textarea { font: 14px/1.4 ui-monospace, monospace; min-height: 9rem; }
+      button { justify-self: start; padding: .5rem 1rem; font: inherit; cursor: pointer; }
+      button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #3b6fd8; outline-offset: 2px; }
+      body.preview.dark { background: #15171c; color: #d8dbe2; }
+      body.preview.dark .controls { background: #1e2128; border-color: #333844; }
+      #stage { pointer-events: none; z-index: 10; }
+    </style>
+  </head>
+  <body class="preview">
+    <main>
+      <h1>Animation preview</h1>
+      <p>Pick an animation, adjust its options and press Play. Changes to the animation files reload here automatically.</p>
+      <div class="controls">
+        <label>Animation <select id="animation"></select></label>
+        <label>Options (JSON) <textarea id="options" spellcheck="false"></textarea></label>
+        <label><span><input type="checkbox" id="reduced" /> Reduced motion</span></label>
+        <label><span><input type="checkbox" id="dark" /> Dark page</span></label>
+        <button id="play" type="button">Play</button>
+      </div>
+      <h2>Sample text</h2>
+      <p>While reading or watching a screen, people blink about a third as often as usual. The eyes dry out, feel gritty and get tired by evening. A short visual cue at the edge of attention is often enough to bring the blink back without breaking concentration.</p>
+      <p>The overlay is meant to be noticed, not to interrupt. If it ever feels startling, lower the coverage or opacity; if it is easy to miss, raise them a little.</p>
+    </main>
+    <div id="stage"></div>
+    <script type="module" src="/src/overlay/preview.ts"></script>
+  </body>
+</html>

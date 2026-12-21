@@ -1,0 +1,53 @@
+/* Old TV */
+.tv {
+  position: absolute;
+  inset: 0;
+}
+
+.tv-flash {
+  position: absolute;
+  inset: 0;
+  background: var(--tv-glow);
+  opacity: 0;
+}
+
+.tv-panel {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 50%;
+  background: rgba(6, 6, 10, var(--tv-dark));
+}
+
+.tv-top {
+  top: 0;
+  transform-origin: 50% 0;
+}
+
+.tv-bottom {
+  bottom: 0;
+  transform-origin: 50% 100%;
+}
+
+.tv-line {
+  position: absolute;
+  left: 0;
+  top: calc(50% - 2px);
+  width: 100%;
+  height: 4px;
+  background: var(--tv-glow);
+  box-shadow: 0 0 12px 3px var(--tv-glow), 0 0 40px 8px color-mix(in srgb, var(--tv-glow) 50%, transparent);
+  opacity: 0;
+}
+
+.tv-dot {
+  position: absolute;
+  left: calc(50% - 6px);
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--tv-glow);
+  box-shadow: 0 0 14px 6px var(--tv-glow), 0 0 50px 16px color-mix(in srgb, var(--tv-glow) 45%, transparent);
+  opacity: 0;
+}

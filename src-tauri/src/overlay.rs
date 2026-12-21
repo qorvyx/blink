@@ -1,0 +1,235 @@
+//! The on-screen animation. One transparent, click-through, never-focused
+//! window is created at startup and kept hidden (unmapped) between reminders,
+//! so showing it is instant and it costs nothing while waiting.
+
+use crate::{AppState, platform, settings::Settings};
+use serde_json::{Value, json};
+use std::{sync::atomic::Ordering, time::Duration};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+pub const LABEL: &str = "overlay";
+/// Hide the overlay even if the page never reports back (e.g. it crashed).
+/// This is the time at speed 1; slower animations get proportionally more.
+const WATCHDOG: Duration = Duration::from_secs(30);
+
+/// Watchdog time for an animation with these options: scaled by its `speed`,
+/// never less than `WATCHDOG`. Same rule as kit/scene.ts: a speed that is not
+/// a finite number > 0 means 1, any other is clamped to 0.1–4.
+fn watchdog_for(options: &Value) -> Duration {
+    let speed = options
+        .get("speed")
+        .and_then(Value::as_f64)
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map_or(1.0, |s| s.clamp(0.1, 4.0));
+    WATCHDOG.div_f64(speed).max(WATCHDOG)
+}
+
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
+        .title("Blink")
+        // Note: transparent() turns focus on, so the focus settings must follow it.
+        .transparent(true)
+        .focused(false)
+        .focusable(false)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible_on_all_workspaces(true)
+        .visible(false)
+        .build()?;
+    // Click-through is set in show(): on Linux it needs a mapped window.
+    platform::configure_overlay(&win);
+    Ok(())
+}
+
+/// An animation the overlay page knows, as it reports it on load.
+/// The page is the single source of truth for which animations exist.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct AnimationInfo {
+    pub id: String,
+    pub name: String,
+    /// Tray submenu to list it under, if any.
+    #[serde(default)]
+    pub group: Option<String>,
+    pub defaults: serde_json::Map<String, serde_json::Value>,
+    /// Quick-choice tray menus for this animation (e.g. Size, Eyes).
+    #[serde(default)]
+    pub menus: Vec<OptionMenu>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct OptionMenu {
+    pub title: String,
+    pub items: Vec<Preset>,
+}
+
+/// A named set of option values, applied when picked in the tray.
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub options: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Called by the overlay page once its scripts are loaded (again after a
+/// reload in development).
+#[tauri::command]
+pub fn overlay_ready(app: AppHandle, animations: Vec<AnimationInfo>) {
+    let state = app.state::<AppState>();
+    sync_settings(&mut state.settings.lock().unwrap(), &animations, &state.settings_path);
+    *state.animations.lock().unwrap() = animations.clone();
+    crate::tray::set_animations(&app, &animations);
+    state.overlay_ready.store(true, Ordering::Release);
+    log::info!("overlay ready");
+}
+
+/// Makes `settings` match the page's animations (see `Settings::sync_animations`)
+/// and saves if anything changed. Does nothing before the page has reported
+/// its list, so options are never dropped for lack of it.
+pub fn sync_settings(settings: &mut Settings, animations: &[AnimationInfo], path: &std::path::Path) {
+    if animations.is_empty() {
+        return;
+    }
+    let changed = settings.sync_animations(animations.iter().map(|a| (a.id.as_str(), &a.defaults)));
+    if changed && let Err(e) = settings.save(path) {
+        log::warn!("could not save settings: {e}");
+    }
+}
+
+/// Called by the overlay page when an animation has finished.
+/// `error` is set if the animation failed, so page problems reach the log.
+/// `generation` is the one sent with "blink://play"; a report for an older
+/// run (e.g. one the watchdog already gave up on) is ignored so it can't hide
+/// a later reminder. Missing means an old page: treated as current.
+// async: runs off the main thread, so finish_run() never holds its lock on
+// the main thread while hiding the window (no deadlock with the watchdog).
+#[tauri::command]
+pub async fn overlay_done(app: AppHandle, elapsed_ms: f64, error: Option<String>, generation: Option<u64>) {
+    if !finish_run(&app, generation) {
+        log::debug!("ignoring overlay_done for old run {generation:?}");
+        return;
+    }
+    match error {
+        Some(e) => log::warn!("animation failed after {elapsed_ms:.0} ms: {e}"),
+        None => log::debug!("animation finished in {elapsed_ms:.0} ms"),
+    }
+}
+
+/// Ends the run with this generation (None = whatever is current): hides the
+/// overlay and clears busy. Returns false, doing nothing, for an older run.
+/// Checked and done under `overlay_lock`, so a run starting at the same moment
+/// can't be hidden by a stale end.
+fn finish_run(app: &AppHandle, generation: Option<u64>) -> bool {
+    let state = app.state::<AppState>();
+    let _guard = state.overlay_lock.lock().unwrap();
+    if generation.is_some_and(|g| g != state.overlay_generation.load(Ordering::Acquire)) {
+        return false;
+    }
+    finish(app);
+    true
+}
+
+pub fn play(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.overlay_ready.load(Ordering::Acquire) {
+        log::warn!("overlay not loaded yet; skipping reminder");
+        return;
+    }
+    // New generation before show(), under the same lock as finish_run(): a
+    // late overlay_done or watchdog from an older run then fails its
+    // generation check and can't hide this run. Taken only after the busy
+    // swap succeeded, so a request that finds the overlay busy never
+    // invalidates the run that is really playing.
+    let generation = {
+        let _guard = state.overlay_lock.lock().unwrap();
+        if state.overlay_busy.swap(true, Ordering::AcqRel) {
+            return; // already on screen
+        }
+        state.overlay_generation.fetch_add(1, Ordering::AcqRel) + 1
+    };
+    let Some(win) = app.get_webview_window(LABEL) else {
+        state.overlay_busy.store(false, Ordering::Release);
+        return;
+    };
+    if let Err(e) = show(&win) {
+        log::error!("could not show overlay: {e}");
+        // show() may have mapped the window before failing (e.g. click-through):
+        // hide it, so a window that takes clicks never stays on screen.
+        finish(app);
+        return;
+    }
+
+    let (animation, options) = {
+        let s = state.settings.lock().unwrap();
+        (s.animation.clone(), s.current_options())
+    };
+    log::debug!("overlay shown, playing {animation}");
+    let watchdog = watchdog_for(&options);
+    let payload = json!({ "animation": animation, "options": options, "generation": generation });
+    if let Err(e) = app.emit_to(LABEL, "blink://play", payload) {
+        log::error!("could not start animation: {e}");
+        finish(app);
+        return;
+    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(watchdog).await;
+        let busy = app.state::<AppState>().overlay_busy.load(Ordering::Acquire);
+        if busy && finish_run(&app, Some(generation)) {
+            log::warn!("animation did not finish in time; hid the overlay");
+        }
+    });
+}
+
+fn show(win: &WebviewWindow) -> tauri::Result<()> {
+    // Cover the primary monitor. (Per-monitor overlays come later, after
+    // measuring what each extra webview costs.) X11 may have no primary
+    // output: fall back to the window's monitor, then to any monitor.
+    let mut monitor = win.primary_monitor()?;
+    if monitor.is_none() {
+        monitor = win.current_monitor()?;
+    }
+    if monitor.is_none() {
+        monitor = win.available_monitors()?.into_iter().next();
+    }
+    if let Some(m) = monitor {
+        win.set_position(*m.position())?;
+        win.set_size(*m.size())?;
+    }
+    win.show()?;
+    // Must come after show(): Linux can only set the input shape on a mapped window.
+    win.set_ignore_cursor_events(true)?;
+    Ok(())
+}
+
+fn finish(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(LABEL)
+        && let Err(e) = win.hide()
+    {
+        log::error!("could not hide overlay: {e}");
+    }
+    app.state::<AppState>().overlay_busy.store(false, Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watchdog_scales_with_slow_speed_only() {
+        let secs = |o: Value| watchdog_for(&o).as_secs_f64().round();
+        // Missing, non-number or not > 0: speed 1, like kit/scene.ts.
+        assert_eq!(secs(json!({})), 30.0);
+        assert_eq!(secs(json!({ "speed": "fast" })), 30.0);
+        assert_eq!(secs(json!({ "speed": "slow" })), 30.0);
+        assert_eq!(secs(json!({ "speed": null })), 30.0);
+        assert_eq!(secs(json!({ "speed": 0 })), 30.0);
+        assert_eq!(secs(json!({ "speed": -1 })), 30.0);
+        assert_eq!(secs(json!({ "speed": 4 })), 30.0);
+        assert_eq!(secs(json!({ "speed": 0.5 })), 60.0);
+        assert_eq!(secs(json!({ "speed": 0.1 })), 300.0);
+        assert_eq!(secs(json!({ "speed": 0.01 })), 300.0);
+    }
+}

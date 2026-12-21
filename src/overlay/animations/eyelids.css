@@ -1,0 +1,68 @@
+/* Soft eyelids */
+.eyelids {
+  position: absolute;
+  inset: 0;
+}
+
+/* An eyelid: a band whose leading edge is a wide curve. The body (::before)
+   darkens light screens and feathers out toward the edge; the rim (::after)
+   is a soft light line at the very edge, like a lash line, so the lid still
+   reads on dark screens. */
+.lid {
+  position: absolute;
+  left: -10vw;
+  width: 120vw;
+  height: calc(var(--lid-depth) + 6vh);
+  opacity: 0;
+}
+
+.lid::before,
+.lid::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.lid::before {
+  background: var(--lid-color);
+}
+
+.lid::after {
+  filter: blur(1.5px);
+  opacity: var(--lid-rim);
+}
+
+.lid-top {
+  top: 0;
+  border-radius: 0 0 50% 50% / 0 0 100% 100%;
+}
+
+.lid-top::before {
+  -webkit-mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 50%, transparent 100%);
+}
+
+.lid-top::after {
+  border-bottom: 3px solid var(--lid-rim-color);
+}
+
+.lid-bottom {
+  bottom: 0;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+}
+
+.lid-bottom::before {
+  -webkit-mask-image: linear-gradient(to top, #000 50%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 50%, transparent 100%);
+}
+
+.lid-bottom::after {
+  border-top: 3px solid var(--lid-rim-color);
+}
+
+.lashes {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
