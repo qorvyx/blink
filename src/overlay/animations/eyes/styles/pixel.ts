@@ -42,6 +42,12 @@ export const pixel = eyeAnimation({
   haloColor: "rgba(255, 255, 255, 0.85)",
   filter: "drop-shadow(1.5px 0 0 var(--halo)) drop-shadow(-1.5px 0 0 var(--halo)) drop-shadow(0 1.5px 0 var(--halo)) drop-shadow(0 -1.5px 0 var(--halo))",
   defaults: { outlineColor: "#2a1f33", whiteColor: "#f7f3fb", irisColor: "#7a5ca3" },
+  colors: [
+    ["Violet", { outlineColor: "#2a1f33", whiteColor: "#f7f3fb", irisColor: "#7a5ca3" }],
+    ["Handheld green", { outlineColor: "#14351a", whiteColor: "#cfe07a", irisColor: "#5a8f2f" }],
+    ["Arcade red", { outlineColor: "#13204f", whiteColor: "#fffbe8", irisColor: "#e23b3b" }],
+    ["Ice cave", { outlineColor: "#123b52", whiteColor: "#effcff", irisColor: "#26a6d4" }],
+  ],
   build(o) {
     const colors: Record<string, string> = {
       "#": o.outlineColor, w: o.whiteColor, i: o.irisColor, p: "#120d17", h: "#ffffff",

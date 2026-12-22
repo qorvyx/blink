@@ -1,0 +1,12 @@
+/* Pond frog */
+.frog-pond {
+  position: absolute;
+  inset: auto 0 0 0;
+}
+.frog-water,
+.frog-art,
+.frog-rings,
+.frog-fly {
+  position: absolute;
+  bottom: 0;
+}

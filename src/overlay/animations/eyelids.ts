@@ -1,5 +1,7 @@
 import type { BlinkAnimation } from "./types";
-import { EASE, Scene, clamp, div, sizeMenu, svg, type Key } from "./kit";
+import {
+  EASE, Scene, blinkCount, blinksMenu, choiceMenu, clamp, colorMenu, div, repeated, sizeMenu, svg, type Key,
+} from "./kit";
 import "./eyelids.css";
 
 export interface EyelidOptions {
@@ -18,6 +20,8 @@ export interface EyelidOptions {
   lashes: boolean;
   /** Lash color. */
   lashColor: string;
+  /** Blinks per reminder (1–3). */
+  blinks: number;
   /** Speed multiplier: 1 = natural blink (~450 ms), 2 = twice as fast. */
   speed: number;
 }
@@ -29,6 +33,8 @@ const LIFT_MS = 110;
 const CLOSE_MS = 120;
 const HOLD_MS = 110;
 const OPEN_MS = 300;
+/** Rest between two blinks. */
+const GAP_MS = 160;
 
 /**
  * Lashes along the lid's curved edge. The CSS edge is half an ellipse
@@ -65,9 +71,19 @@ function lashes(edge: "top" | "bottom", W: number, H: number, color: string): SV
 export const eyelids: BlinkAnimation<EyelidOptions> = {
   id: "eyelids",
   name: "Soft eyelids",
-  defaults: { coverage: 0.18, opacity: 0.5, color: "#1b1420", rim: 0.55, rimColor: "#e9def5", lashes: true, lashColor: "#1b1420", speed: 1 },
+  defaults: { coverage: 0.18, opacity: 0.5, color: "#1b1420", rim: 0.55, rimColor: "#e9def5", lashes: true, lashColor: "#1b1420", blinks: 1, speed: 1 },
 
-  menus: [sizeMenu("coverage", [0.1, 0.18, 0.28, 0.4])],
+  menus: [
+    sizeMenu("coverage", [0.1, 0.18, 0.28, 0.4]),
+    blinksMenu(),
+    choiceMenu("Eyelashes", "lashes", [["On", true], ["Off", false]]),
+    colorMenu([
+      ["Dusk", { color: "#1b1420", rimColor: "#e9def5", lashColor: "#1b1420" }],
+      ["Rose", { color: "#7a3040", rimColor: "#ffd8d0", lashColor: "#3d121c" }],
+      ["Night blue", { color: "#12264d", rimColor: "#cfe3ff", lashColor: "#0a142b" }],
+      ["Warm sand", { color: "#7d5a39", rimColor: "#fff0d6", lashColor: "#3a2513" }],
+    ]),
+  ],
 
   async play(stage, o, reducedMotion) {
     const s = new Scene(stage, o.speed);
@@ -90,13 +106,14 @@ export const eyelids: BlinkAnimation<EyelidOptions> = {
     // Drowsy droop, a little lift (anticipation), a fast close that presses
     // a touch past shut (squash), a hold, and a slower open that settles.
     const DROOPED = t(DROOP_MS), LIFTED = DROOPED + t(LIFT_MS), SHUT = LIFTED + t(CLOSE_MS);
-    const PRESSED = SHUT + t(50), REOPEN = SHUT + t(HOLD_MS), OPEN = REOPEN + t(OPEN_MS), total = OPEN + t(60);
+    const PRESSED = SHUT + t(50), REOPEN = SHUT + t(HOLD_MS), OPEN = REOPEN + t(OPEN_MS), END = OPEN + t(60);
+    const n = blinkCount(o.blinks), cycle = END + t(GAP_MS), total = cycle * (n - 1) + END;
     const op = clamp(o.opacity, 0, 1);
 
     const keys = (dir: 1 | -1): Key[] => {
       const y = (pct: number) => `translateY(${-pct * dir}%)`;
       return reducedMotion
-        ? [[0, { opacity: 0, transform: "translateY(0)" }], [SHUT, { opacity: op }], [REOPEN, { opacity: op }], [total, { opacity: 0 }]]
+        ? [[0, { opacity: 0, transform: "translateY(0)" }], [SHUT, { opacity: op }], [REOPEN, { opacity: op }], [END, { opacity: 0 }]]
         : [
             [0, { opacity: 0, transform: y(100) }, "cubic-bezier(.3,0,.5,1)"],
             [DROOPED, { opacity: op * 0.7, transform: y(78) }, EASE.inOut],
@@ -105,11 +122,11 @@ export const eyelids: BlinkAnimation<EyelidOptions> = {
             [PRESSED, { opacity: op, transform: y(0) }],
             [REOPEN, { opacity: op, transform: y(0) }, EASE.open],
             [OPEN, { opacity: op * 0.4, transform: y(104) }, "ease-out"],
-            [total, { opacity: 0, transform: y(100) }],
+            [END, { opacity: 0, transform: y(100) }],
           ];
     };
-    s.animate(top, keys(1));
-    s.animate(bottom, keys(-1));
+    s.animate(top, repeated(keys(1), n, cycle));
+    s.animate(bottom, repeated(keys(-1), n, cycle));
     await s.run(total);
   },
 };

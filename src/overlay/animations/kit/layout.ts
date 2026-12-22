@@ -15,8 +15,24 @@ export type Position =
   | "bottom-left"
   | "bottom-right";
 
+/** Where on the bottom edge. */
+export type Side = "left" | "center" | "right";
+
+/** Every position with its label, in the order of the tray menu. */
+export const POSITIONS: [label: string, position: Position][] = [
+  ["Center", "center"], ["Top", "top"], ["Bottom", "bottom"],
+  ["Top left", "top-left"], ["Top right", "top-right"],
+  ["Bottom left", "bottom-left"], ["Bottom right", "bottom-right"],
+];
+
+/** Every side with its label and the position it amounts to. */
+export const SIDES: [label: string, side: Side, position: Position][] = [
+  ["Bottom left", "left", "bottom-left"], ["Bottom center", "center", "bottom"], ["Bottom right", "right", "bottom-right"],
+];
+
 /** Places an absolutely positioned element at one of the screen spots above. */
-export function place(el: HTMLElement | SVGElement, position: Position, margin = "6vh") {
+export function place(el: HTMLElement | SVGElement, position: Position) {
+  const margin = "6vh";
   const [v, h] = position === "center" ? ["center", "center"]
     : position === "top" || position === "bottom" ? [position, "center"]
     : (position.split("-") as [string, string]);
@@ -28,8 +44,15 @@ export function place(el: HTMLElement | SVGElement, position: Position, margin =
   el.style.translate = `${h === "center" ? "-50%" : "0"} ${v === "center" ? "-50%" : "0"}`;
 }
 
+/**
+ * CSS width for a drawing `px` wide, shrunk if it would not fit the screen.
+ * Leaves room for the margin of `place`, also on portrait screens.
+ * `ratio` is the drawing's width divided by its height.
+ */
+export const fitWidth = (px: number, ratio: number) => `min(${px}px, 94vw, 100vw - 12vh, ${(94 * ratio).toFixed(1)}vh)`;
+
 /** Pins an element to the bottom edge: left, centre or right. */
-export function pinBottom(el: HTMLElement | SVGElement, side: "left" | "center" | "right", margin = "4vw") {
+export function pinBottom(el: HTMLElement | SVGElement, side: Side, margin = "4vw") {
   el.style.position = "absolute";
   el.style.bottom = "0";
   if (side === "center") {

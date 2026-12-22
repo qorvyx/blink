@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Animation preview</title>
+    <link rel="stylesheet" href="/src/settings/preview/desktop.css" />
+  </head>
+  <body>
+    <!-- A sample desktop: something real to judge the animation against. -->
+    <div class="desktop" aria-hidden="true">
+      <div class="win editor">
+        <div class="titlebar"><span>Field notes</span><i></i><i></i><i></i></div>
+        <div class="page">
+          <h1>The lighthouse at low tide</h1>
+          <p>We reached the causeway a little after four, when the water had drawn back far enough to show the old stones. The keeper had left the gate open and a lamp burning in the lower window.</p>
+          <p>From the gallery you can see both harbors. The northern one is still used by the crab boats; the southern one silted up years ago and belongs to the herons now.</p>
+          <p>Nobody had wound the clock since spring, so we guessed the time from the shadows and wrote it down anyway. By then the first stones of the causeway were wet again.</p>
+          <p>Tomorrow: the stairs, the lens room, and the box of letters under the bench.</p>
+        </div>
+      </div>
+      <div class="win chat">
+        <div class="titlebar"><span>Messages</span><i></i><i></i><i></i></div>
+        <div class="thread">
+          <p>Did you make it across?</p>
+          <p class="mine">Just in time. Wet shoes.</p>
+          <p>Send a picture of the lamp</p>
+          <p class="mine">Tomorrow, when it's light</p>
+        </div>
+      </div>
+      <div class="panel"><b></b><s></s><s class="on"></s><s></s><s></s><span>16:42</span></div>
+    </div>
+    <div id="stage"></div>
+    <script type="module" src="/src/settings/preview/frame.ts"></script>
+  </body>
+</html>

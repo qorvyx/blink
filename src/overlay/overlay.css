@@ -14,3 +14,8 @@ body {
   inset: 0;
   contain: strict;
 }
+
+/* Drawings may reach past their own box: a halo, a branch, an overshoot. */
+#stage svg {
+  overflow: visible;
+}

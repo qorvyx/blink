@@ -1,3 +1,4 @@
+mod control;
 mod overlay;
 mod platform;
 mod scheduler;
@@ -23,6 +24,15 @@ pub struct AppState {
     pub idle: Arc<AtomicBool>,
     /// Animations reported by the overlay page.
     pub animations: Mutex<Vec<overlay::AnimationInfo>>,
+    /// "Pause reminders" is on. The scheduler keeps its own copy; this one is
+    /// what the tray and the settings window show. Not saved: a restart resumes.
+    pub paused: AtomicBool,
+    /// Whether this system can tell when you're away.
+    pub idle_supported: bool,
+    /// Why the last save failed, until one succeeds. See `control::change`.
+    pub save_error: Mutex<Option<String>>,
+    /// Counts the state snapshots sent to the settings window.
+    pub revision: AtomicU64,
     pub overlay_ready: AtomicBool,
     pub overlay_busy: AtomicBool,
     pub overlay_generation: AtomicU64,
@@ -36,19 +46,30 @@ pub fn run() {
     platform::prepare_env();
 
     let app = tauri::Builder::default()
-        // Must be first: a second launch just shows a blink and exits.
+        // Must be first: a second launch just opens the settings window and exits.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // A launch that arrives before setup() has managed AppState is ignored.
             match app.try_state::<AppState>() {
-                Some(state) => {
-                    let _ = state.scheduler.send(scheduler::Command::BlinkNow);
-                }
+                Some(_) => control::open_window(app),
                 None => log::debug!("second launch before startup finished; ignored"),
             }
         }))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![overlay::overlay_ready, overlay::overlay_done])
+        .invoke_handler(tauri::generate_handler![
+            // Every command must also be listed in build.rs, and allowed for
+            // the one window that needs it in capabilities/.
+            overlay::overlay_ready,
+            overlay::overlay_done,
+            control::settings_get,
+            control::settings_update,
+            control::settings_set_options,
+            control::settings_reset_options,
+            control::settings_set_paused,
+            control::settings_set_autostart,
+            control::settings_blink_now,
+            control::settings_close,
+        ])
         .setup(|app| {
             let settings_path = app.path().app_config_dir()?.join("settings.json");
             let settings = settings::Settings::load(&settings_path);
@@ -57,7 +78,7 @@ pub fn run() {
             // Always watch for idle when the platform can; whether it pauses
             // reminders is decided at reminder time from the current settings.
             let idle = Arc::new(AtomicBool::new(false));
-            platform::spawn_idle_monitor(idle.clone(), settings.idle_after_secs * 1000);
+            let idle_supported = platform::spawn_idle_monitor(idle.clone(), settings.idle_after_secs * 1000);
 
             let (tx, rx) = mpsc::unbounded_channel();
             app.manage(AppState {
@@ -66,6 +87,10 @@ pub fn run() {
                 scheduler: tx,
                 idle,
                 animations: Mutex::new(Vec::new()),
+                paused: AtomicBool::new(false),
+                idle_supported,
+                save_error: Mutex::new(None),
+                revision: AtomicU64::new(0),
                 overlay_ready: AtomicBool::new(false),
                 overlay_busy: AtomicBool::new(false),
                 overlay_generation: AtomicU64::new(0),

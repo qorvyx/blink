@@ -37,6 +37,10 @@ export function track(total: number, list: Key[]): Keyframe[] {
   return out;
 }
 
+/** The same keys played `n` times, one round every `cycle` ms. */
+export const repeated = (keys: Key[], n: number, cycle: number): Key[] =>
+  Array.from({ length: n }, (_, i) => keys.map(([ms, values, ease]): Key => [ms + i * cycle, values, ease])).flat();
+
 /** One blink, in ms. */
 export interface Beat {
   /** Lid starts moving. */
@@ -107,6 +111,14 @@ export function shutTrack(bs: Beat[], shown: Keyframe = { opacity: 1 }, hidden: 
     );
   }
   return keys;
+}
+
+/**
+ * Keys for something seen only while the eye is shut: it fades in from `from`
+ * until fully shut, and out from the reopening until `to`.
+ */
+export function whileShut(bs: Beat[], from = (b: Beat) => b.at, to = (b: Beat) => b.done): Key[] {
+  return bs.flatMap((b): Key[] => [[from(b), { opacity: 0 }], [b.shut, { opacity: 1 }], [b.reopen, { opacity: 1 }], [to(b), { opacity: 0 }]]);
 }
 
 /** Fade in until `shown`, stay, fade out from `leave` until `total`. */

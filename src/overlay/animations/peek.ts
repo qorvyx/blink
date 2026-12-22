@@ -1,8 +1,12 @@
 import type { BlinkAnimation } from "./types";
-import { EASE, NATURAL, Scene, blinkTrack, clamp, fadeTrack, glanceTrack, inked, nextId, pinBottom, pivot, shutTrack, sizeMenu, svg, type Key } from "./kit";
-import "./peek.css";
+import {
+  EASE, NATURAL, Scene, blinkTrack, choiceMenu, clamp, colorMenu, fadeTrack, glanceTrack, hinged, inked, nextId,
+  pinBottom, pivot, shutTrack, sideMenu, sizeMenu, svg, type Key,
+} from "./kit";
 
 export interface PeekOptions {
+  /** Which part of the bottom edge it peeks over. */
+  side: "left" | "center" | "right";
   /** Width in px. */
   size: number;
   blinks: number;
@@ -11,6 +15,8 @@ export interface PeekOptions {
   outlineColor: string;
   /** Face fill. */
   faceColor: string;
+  /** What is on top of its head; it bounces along behind the face. */
+  hair: "none" | "tuft" | "curls";
   speed: number;
 }
 
@@ -21,8 +27,18 @@ export interface PeekOptions {
 export const peek: BlinkAnimation<PeekOptions> = {
   id: "peek",
   name: "Peekaboo",
-  defaults: { size: 300, blinks: 2, inkColor: "#2a1f33", outlineColor: "#f7f3fb", faceColor: "#f7f3fb", speed: 1 },
-  menus: [sizeMenu("size", [190, 300, 440, 620])],
+  defaults: { side: "center", size: 300, blinks: 2, inkColor: "#2a1f33", outlineColor: "#f7f3fb", faceColor: "#f7f3fb", hair: "none", speed: 1 },
+  menus: [
+    sizeMenu("size", [190, 300, 440, 620]),
+    sideMenu(),
+    choiceMenu("Hair", "hair", [["Bald", "none"], ["Tuft", "tuft"], ["Curls", "curls"]]),
+    colorMenu([
+      ["Ink on paper", { inkColor: "#2a1f33", outlineColor: "#f7f3fb", faceColor: "#f7f3fb" }],
+      ["Blue pen", { inkColor: "#1f4391", outlineColor: "#f1f6ff", faceColor: "#f1f6ff" }],
+      ["Peach", { inkColor: "#5b2430", outlineColor: "#fff4ec", faceColor: "#ffd3bd" }],
+      ["Martian", { inkColor: "#1d4a2b", outlineColor: "#f2fbe8", faceColor: "#b7e38c" }],
+    ]),
+  ],
 
   async play(stage, o, reducedMotion) {
     const s = new Scene(stage, o.speed);
@@ -37,10 +53,18 @@ export const peek: BlinkAnimation<PeekOptions> = {
     ]), "50% 50%");
     const eyesClosed = svg("g", { opacity: 0 }, [...stroke("M91 84 Q104 92 117 84"), ...stroke("M123 84 Q136 92 149 84")]);
     const brows = svg("g", {}, [...stroke("M93 62 Q104 56 115 61", 3), ...stroke("M125 61 Q136 56 147 62", 3)]);
+    // Hair is rooted at the crown, so it can whip around on its own.
+    const HAIR = {
+      none: "",
+      tuft: "M112 61 Q101 44 107 31 M118 59 Q114 38 124 24 M124 59 Q128 42 142 36",
+      curls: "M84 72 q-13 -4 -9 -14 q6 -11 16 -2 q-1 -15 13 -14 q9 2 7 11 q3 -14 16 -11 q11 4 5 15 q9 -11 19 -3 q7 9 -4 17",
+    };
+    const hair = hinged(120, 62, o.hair in HAIR && o.hair !== "none" ? stroke(HAIR[o.hair]) : []);
     // The face sits behind the wall line and rises from below it.
     const face = pivot(svg("g", {}, [
       svg("path", { d: "M62 112 C62 40 178 40 178 112 Z", fill: o.faceColor }),
       ...stroke("M62 112 C62 40 178 40 178 112"),
+      hair.el,
       brows,
       eyesOpen,
       eyesClosed,
@@ -49,7 +73,7 @@ export const peek: BlinkAnimation<PeekOptions> = {
     const nose = svg("g", {}, stroke("M120 90 C110 104 110 126 120 134 C130 126 130 104 120 90", 3.5));
     const hand = (x: number) => svg("g", {}, stroke(`M${x} 112 q4 -11 8 0 q4 -11 8 0 q4 -11 8 0`));
     const hands = [hand(26), hand(190)];
-    const art = svg("svg", { viewBox: "0 0 240 140", class: "peek" }, [
+    const art = svg("svg", { viewBox: "0 0 240 140" }, [
       svg("defs", {}, [svg("clipPath", { id: clip }, [svg("rect", { x: 0, y: -40, width: 240, height: 152 })])]),
       svg("g", { "clip-path": `url(#${clip})` }, [face]),
       ...stroke("M8 112 H232", 3),
@@ -57,7 +81,7 @@ export const peek: BlinkAnimation<PeekOptions> = {
       ...hands,
     ]);
     art.style.width = `${clamp(o.size, 80, 1000)}px`;
-    pinBottom(art, "center");
+    pinBottom(art, o.side);
     s.add(art);
 
     // Timeline (ms at speed 1).
@@ -112,6 +136,14 @@ export const peek: BlinkAnimation<PeekOptions> = {
         [LEAVE, { transform: "translateY(0)", opacity: 1 }, EASE.out],
         [LEAVE + t(140), { transform: "translateY(-7px)", opacity: 1 }, EASE.in],
         [LEAVE + t(380), { transform: "translateY(80px)", opacity: 0 }],
+      ]);
+      // Hair arrives late to every move: squashed on the way up, thrown forward at the top.
+      const flop = (k: number, r = 0): Keyframe => ({ transform: `rotate(${r}deg) scaleY(${k})` });
+      animate(hair.move, [
+        [RISE, flop(0.6), EASE.out], [UP, flop(0.7), EASE.out], [UP + t(110), flop(1.35, 4), EASE.inOut], [UP + t(230), flop(0.86, -4), EASE.back], [SETTLED + t(140), flop(1)],
+        [look(0.1), flop(1), EASE.inOut], [look(0.3), flop(1, 13), EASE.back], [look(0.45), flop(1, 0), EASE.inOut], [look(0.75), flop(1, -14), EASE.back], [look(1), flop(1)],
+        ...bs.flatMap((b): Key[] => [[b.at, flop(1), EASE.close], [b.shut + t(30), flop(0.8)], [b.reopen, flop(0.8), EASE.back], [b.done, flop(1)]]),
+        [LEAVE, flop(1), EASE.out], [LEAVE + t(140), flop(0.85), EASE.in], [LEAVE + t(380), flop(1.5)],
       ]);
       // Pupils lead the head turn.
       animate(pupils, glanceTrack(LOOK, t(700), 6, EASE.out));

@@ -1,8 +1,12 @@
 import type { BlinkAnimation } from "./types";
-import { EASE, NATURAL, Scene, blinkTrack, choiceMenu, clamp, delayed, div, eyeCountMenu, pivot, place, shutTrack, sizeMenu, svg, type Key } from "./kit";
+import {
+  EASE, NATURAL, Scene, blinkTrack, choiceMenu, clamp, colorMenu, delayed, div, eyeCount, eyeCountMenu, hinged, pivot,
+  place, shutTrack, sizeMenu, svg, type Key, type Position,
+} from "./kit";
 import "./dark-eyes.css";
 
 export interface DarkEyesOptions {
+  position: Position;
   /** How dark the screen gets (0–1). */
   darkness: number;
   /** Width of the pair of eyes in px. */
@@ -11,6 +15,10 @@ export interface DarkEyesOptions {
   /** One or two eyes. */
   count: number;
   glowColor: string;
+  /** The darkness itself. */
+  shadeColor: string;
+  /** A toothy grin that lights up under the eyes and widens as they blink. */
+  grin: boolean;
   speed: number;
 }
 
@@ -21,11 +29,17 @@ export interface DarkEyesOptions {
 export const darkEyes: BlinkAnimation<DarkEyesOptions> = {
   id: "dark-eyes",
   name: "Eyes in the dark",
-  defaults: { darkness: 0.72, size: 260, blinks: 2, count: 2, glowColor: "#ffe27a", speed: 1 },
+  defaults: { position: "center", darkness: 0.72, size: 260, blinks: 2, count: 2, glowColor: "#ffe27a", shadeColor: "#050308", grin: false, speed: 1 },
   menus: [
     sizeMenu("size", [170, 260, 380, 540]),
     choiceMenu("Darkness", "darkness", [["Dim", 0.45], ["Dark", 0.72], ["Pitch black", 0.92]]),
     eyeCountMenu(),
+    colorMenu([
+      ["Amber", { glowColor: "#ffe27a", shadeColor: "#050308" }],
+      ["Swamp green", { glowColor: "#a4ff6b", shadeColor: "#030a05" }],
+      ["Ice", { glowColor: "#93e4ff", shadeColor: "#03080f" }],
+      ["Ember", { glowColor: "#ff8052", shadeColor: "#0c0302" }],
+    ]),
   ],
 
   async play(stage, o, reducedMotion) {
@@ -33,6 +47,7 @@ export const darkEyes: BlinkAnimation<DarkEyesOptions> = {
     const { t, animate } = s;
 
     const shade = div("dark-shade");
+    shade.style.background = o.shadeColor;
     const eye = (cx: number) => {
       // A slanted, cat-like almond with a slit pupil.
       const d = `M${cx - 40} 52 Q${cx} 16 ${cx + 40} 52 Q${cx} 78 ${cx - 40} 52 Z`;
@@ -45,10 +60,14 @@ export const darkEyes: BlinkAnimation<DarkEyesOptions> = {
         }),
       };
     };
-    const eyes = Math.round(clamp(o.count, 1, 2)) === 1 ? [eye(130)] : [eye(60), eye(200)];
-    const art = svg("svg", { viewBox: "0 0 260 100", class: "dark-eyes" }, [...eyes.map((e) => e.open), ...eyes.map((e) => e.closed)]);
+    const eyes = eyeCount(o.count) === 1 ? [eye(130)] : [eye(60), eye(200)];
+    const grin = hinged(130, 112, [
+      svg("path", { d: "M62 102 Q130 128 198 102 Q176 156 130 156 Q84 156 62 102 Z", fill: o.glowColor, stroke: o.glowColor, "stroke-width": 3, "stroke-linejoin": "round" }),
+      svg("path", { d: "M70 119 Q130 146 190 119 M84 108 L89 141 M102 113 L105 152 M121 116 L121.5 156 M139 116 L138.5 156 M158 113 L155 152 M176 108 L171 141", fill: "none", stroke: o.shadeColor, "stroke-width": 3 }),
+    ]);
+    const art = svg("svg", { viewBox: `0 0 260 ${o.grin ? 165 : 100}`, class: "dark-eyes" }, [...(o.grin ? [grin.el] : []), ...eyes.map((e) => e.open), ...eyes.map((e) => e.closed)]);
     art.style.width = `${clamp(o.size, 60, 1200)}px`;
-    place(art, "center");
+    place(art, o.position);
     art.style.setProperty("--glow", o.glowColor);
     s.add(shade, art);
 
@@ -62,6 +81,15 @@ export const darkEyes: BlinkAnimation<DarkEyesOptions> = {
     const dark = clamp(o.darkness, 0, 1);
     animate(shade, [[0, { opacity: 0 }, EASE.out], [DARK, { opacity: dark }], [ASLEEP + t(80), { opacity: dark }, EASE.inOut], [total, { opacity: 0 }]]);
     animate(art, [[t(200), { opacity: 0 }, EASE.out], [t(380), { opacity: 1 }], [ASLEEP, { opacity: 1 }, EASE.in], [total - t(100), { opacity: 0 }]]);
+
+    if (o.grin) {
+      const smile = (x: number, y: number, opacity = 1): Keyframe => ({ transform: reducedMotion ? "none" : `scale(${x}, ${y})`, opacity });
+      animate(grin.move, [
+        [AWAKE + t(60), smile(0.2, 0, 0), EASE.back], [AWAKE + t(380), smile(1, 1)],
+        ...bs.flatMap((b): Key[] => [[b.at, smile(1, 1), EASE.inOut], [b.shut, smile(1.12, 1.14)], [b.reopen, smile(1.12, 1.14), EASE.back], [b.done, smile(1, 1)]]),
+        [SLEEP + t(60), smile(1, 1), EASE.in], [ASLEEP, smile(0.4, 0, 0)],
+      ]);
+    }
 
     eyes.forEach((e, i) => {
       // The right eye trails the left by a hair, which reads as alive.

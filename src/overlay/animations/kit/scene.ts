@@ -9,7 +9,7 @@ import { NATURAL, beats, track, type Beat, type BlinkRhythm, type Key } from "./
  *   const s = new Scene(stage, o.speed);
  *   const eye = s.add(svg("svg", ...));
  *   s.animate(eye, [[0, { opacity: 0 }], [s.t(300), { opacity: 1 }]]);
- *   await s.run();
+ *   await s.run(s.t(300));
  */
 export class Scene {
   readonly speed: number;
@@ -49,13 +49,12 @@ export class Scene {
     return beats(start, blinkCount(blinks), { close: this.t(close), hold: this.t(hold), open: this.t(open), gap: this.t(gap) });
   }
 
-  /** Plays everything. The length is the last key's time unless given. */
-  async run(total?: number): Promise<void> {
-    const end = total ?? Math.max(1, ...this.tracks.flatMap((tr) => tr.keys.map((k) => k[0])));
-    const opts = { duration: end, fill: "both" as const };
+  /** Plays everything; the scene lasts `total` ms. */
+  async run(total: number): Promise<void> {
+    const opts = { duration: total, fill: "both" as const };
     const anims: Animation[] = [];
     try {
-      for (const { el, keys } of this.tracks) anims.push(el.animate(track(end, keys), opts));
+      for (const { el, keys } of this.tracks) anims.push(el.animate(track(total, keys), opts));
       await Promise.all(anims.map((a) => a.finished));
     } finally {
       anims.forEach((a) => a.cancel());

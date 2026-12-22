@@ -8,7 +8,6 @@
 .eye {
   flex: none;
   height: auto;
-  overflow: visible;
 }
 
 .eye g {

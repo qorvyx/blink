@@ -1,0 +1,92 @@
+/* The sample desktop, drawn at 1600x900 and shown scaled down. */
+:root {
+  color-scheme: light dark;
+  --wall: #b9c7c9;
+  --hill: #9fb2b3;
+  --hill-2: #8aa0a1;
+  --win: #fdfdfc;
+  --bar: #e9ebea;
+  --ink: #2b3133;
+  --dim: #7b8588;
+  --mine: #d9e5e3;
+  --panel: #f2f4f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wall: #26343a;
+    --hill: #1f2b30;
+    --hill-2: #192327;
+    --win: #1d2123;
+    --bar: #2a2f32;
+    --ink: #d3d9da;
+    --dim: #8b9598;
+    --mine: #2f4145;
+    --panel: #15191b;
+  }
+}
+
+.desktop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--wall);
+  color: var(--ink);
+  font: 21px/1.6 system-ui, sans-serif;
+}
+.desktop::before,
+.desktop::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+}
+.desktop::before { width: 1900px; height: 900px; left: 500px; top: 520px; background: var(--hill); }
+.desktop::after { width: 1700px; height: 800px; left: -700px; top: 640px; background: var(--hill-2); }
+
+.win {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--win);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.24);
+}
+.editor { left: 90px; top: 60px; width: 960px; height: 730px; }
+.chat { left: 1110px; top: 150px; width: 400px; height: 470px; }
+
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 18px;
+  background: var(--bar);
+  font-size: 18px;
+}
+.titlebar span { flex: 1; }
+.titlebar i { width: 14px; height: 14px; border-radius: 50%; background: var(--dim); opacity: 0.55; }
+
+.page { padding: 34px 90px; }
+.page h1 { margin: 0 0 18px; font-size: 36px; line-height: 1.2; }
+.page p { margin: 0 0 20px; }
+
+.thread { display: grid; gap: 14px; padding: 24px 20px; font-size: 19px; line-height: 1.4; }
+.thread p { justify-self: start; max-width: 270px; margin: 0; padding: 10px 16px; border-radius: 16px; background: var(--bar); }
+.thread .mine { justify-self: end; background: var(--mine); }
+
+.panel {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  background: var(--panel);
+}
+.panel b { width: 26px; height: 26px; border: 5px solid var(--dim); border-radius: 50%; }
+.panel s { width: 32px; height: 32px; border-radius: 8px; background: var(--dim); opacity: 0.4; }
+.panel s.on { opacity: 0.85; }
+.panel span { margin-left: auto; }
+
+#stage { z-index: 10; }

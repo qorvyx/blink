@@ -8,6 +8,8 @@ export interface BlinkAnimation<O extends object = Record<string, unknown>> {
   id: string;
   /** Human-readable name for menus and the settings window. */
   name: string;
+  /** The moment its picture shows, 0–1 of its length; only if `pnpm thumbs` picks a bad moment. */
+  pictureAt?: number;
   /** Optional tray submenu to list it under (e.g. "Eye icons"). */
   group?: string;
   /**

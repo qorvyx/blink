@@ -2,7 +2,10 @@
 // and exit, a look around, and the blinks. A style only draws one eye (see styles/).
 
 import type { BlinkAnimation, OptionMenu } from "../types";
-import { EASE, Scene, blinkTrack, clamp, div, eyeCountMenu, fadeTrack, glanceTrack, place, shutTrack, sizeMenu, type Beat, type Key, type Position } from "../kit";
+import {
+  EASE, Scene, blinkTrack, clamp, colorMenu, div, eyeCount, eyeCountMenu, fadeTrack, glanceTrack, place, positionMenu,
+  shutTrack, sizeMenu, type Beat, type Key, type Position,
+} from "../kit";
 import "./eyes.css";
 
 export interface BaseEyeOptions {
@@ -33,6 +36,8 @@ export interface EyeParts {
   half?: SVGElement;
   /** Inside `open`: the part that looks left and right (iris and pupil). */
   pupil?: SVGElement;
+  /** An eyebrow: lifts with curiosity while looking around, and dips with every blink. */
+  brow?: SVGElement;
   /** How far the pupil travels when glancing, in viewBox units. */
   glance?: number;
 }
@@ -49,6 +54,8 @@ export interface EyeStyle<S extends object> {
   filter?: string;
   haloColor: string;
   defaults: S;
+  /** Named palettes for the Colors menu; the first repeats the defaults. */
+  colors: [string, Partial<S>][];
   build(o: BaseEyeOptions & S): EyeParts;
 }
 
@@ -58,24 +65,12 @@ const ENTER = 420, LOOK = 720, TAIL = 220, EXIT = 340;
 const EYE_SIZES: [number, number, number, number] = [54, 90, 135, 200];
 const SOFT_SHADOW = "drop-shadow(0 0 1.5px var(--halo)) drop-shadow(0 2px 10px var(--halo))";
 
-/** What a caller can change about the animation built from a style. */
-export interface EyeAnimationOverrides<S extends object> {
-  id?: string;
-  name?: string;
-  /** Tray submenu; null lists it at the top level of the Animation menu. */
-  group?: string | null;
-  defaults?: Partial<BaseEyeOptions & S>;
-  menus?: OptionMenu<BaseEyeOptions & S>[];
-}
-
-export function eyeAnimation<S extends object>(
-  style: EyeStyle<S>,
-  over: EyeAnimationOverrides<S> = {},
-): BlinkAnimation<BaseEyeOptions & S> {
+/** Turns a style into an animation of the "Eye icons" group. */
+export function eyeAnimation<S extends object>(style: EyeStyle<S>): BlinkAnimation<BaseEyeOptions & S> {
   return {
-    id: over.id ?? style.id,
-    name: over.name ?? style.name,
-    group: over.group === null ? undefined : (over.group ?? "Eye icons"),
+    id: style.id,
+    name: style.name,
+    group: "Eye icons",
     defaults: {
       position: "center",
       eyeSize: EYE_SIZES[1],
@@ -85,15 +80,16 @@ export function eyeAnimation<S extends object>(
       haloColor: style.haloColor,
       speed: 1,
       ...style.defaults,
-      ...over.defaults,
     } as BaseEyeOptions & S,
     // The cast: S could in theory redefine these keys; it never does.
-    menus: over.menus ?? ([sizeMenu<BaseEyeOptions, "eyeSize">("eyeSize", EYE_SIZES), eyeCountMenu<BaseEyeOptions>()] as OptionMenu<BaseEyeOptions & S>[]),
+    menus: [
+      sizeMenu<BaseEyeOptions, "eyeSize">("eyeSize", EYE_SIZES), eyeCountMenu<BaseEyeOptions>(), positionMenu<BaseEyeOptions>(), colorMenu<S>(style.colors),
+    ] as OptionMenu<BaseEyeOptions & S>[],
 
     async play(stage, o, reducedMotion) {
       const s = new Scene(stage, o.speed);
       const { t, animate } = s;
-      const count = Math.round(clamp(o.count, 1, 2));
+      const count = eyeCount(o.count);
       const size = clamp(o.eyeSize, 24, 600);
 
       const row = div("eyes-row");
@@ -109,7 +105,8 @@ export function eyeAnimation<S extends object>(
       }
       s.add(row);
 
-      const look = o.lookAround && !reducedMotion && eyes[0].pupil ? t(LOOK) : t(180);
+      const looking = o.lookAround && !reducedMotion && !!eyes[0].pupil;
+      const look = t(looking ? LOOK : 180);
       const bs = s.beats(t(ENTER) + look, o.blinks);
       const leave = bs[bs.length - 1].done + t(TAIL);
       const total = leave + t(EXIT);
@@ -140,8 +137,21 @@ export function eyeAnimation<S extends object>(
 
       for (const e of eyes) {
         // Look left, then right, then back, before the first blink.
-        if (e.pupil && look > t(400)) {
+        if (e.pupil && looking) {
           animate(e.pupil, glanceTrack(t(ENTER + 60), look - t(120), e.glance ?? 10, frames ? "steps(1, end)" : EASE.inOut));
+        }
+
+        if (e.brow && !reducedMotion) {
+          const lift = (y: number): Keyframe => ({ transform: `translateY(${y}px)` });
+          const keys: Key[] = [
+            [t(ENTER) * 0.6, lift(8), EASE.back],
+            // Raised while looking around; without that there is only time to settle.
+            ...(looking
+              ? [[t(ENTER + 160), lift(-5), EASE.inOut], [t(ENTER) + look * 0.55, lift(-1), EASE.inOut], [t(ENTER) + look * 0.9, lift(0)]] as Key[]
+              : []),
+          ];
+          for (const b of bs) keys.push([b.at - t(70), lift(0), EASE.inOut], [b.at, lift(-3), EASE.close], [b.shut, lift(9)], [b.reopen, lift(9), EASE.back], [b.done, lift(0)]);
+          animate(e.brow, keys);
         }
 
         if (reducedMotion) {

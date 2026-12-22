@@ -77,24 +77,29 @@ pub struct Preset {
 #[tauri::command]
 pub fn overlay_ready(app: AppHandle, animations: Vec<AnimationInfo>) {
     let state = app.state::<AppState>();
-    sync_settings(&mut state.settings.lock().unwrap(), &animations, &state.settings_path);
+    let saved = sync_settings(&mut state.settings.lock().unwrap(), &animations, &state.settings_path);
+    if saved.is_err() {
+        // Only failures: Ok may mean there was nothing to save.
+        crate::control::record_save(&state, saved);
+    }
     *state.animations.lock().unwrap() = animations.clone();
     crate::tray::set_animations(&app, &animations);
     state.overlay_ready.store(true, Ordering::Release);
+    // A settings window opened very early is still waiting for this list.
+    crate::control::notify(&app);
     log::info!("overlay ready");
 }
 
 /// Makes `settings` match the page's animations (see `Settings::sync_animations`)
 /// and saves if anything changed. Does nothing before the page has reported
-/// its list, so options are never dropped for lack of it.
-pub fn sync_settings(settings: &mut Settings, animations: &[AnimationInfo], path: &std::path::Path) {
+/// its list, so options are never dropped for lack of it. Returns why saving
+/// failed, if it did; `settings` is changed either way.
+pub fn sync_settings(settings: &mut Settings, animations: &[AnimationInfo], path: &std::path::Path) -> std::io::Result<()> {
     if animations.is_empty() {
-        return;
+        return Ok(());
     }
     let changed = settings.sync_animations(animations.iter().map(|a| (a.id.as_str(), &a.defaults)));
-    if changed && let Err(e) = settings.save(path) {
-        log::warn!("could not save settings: {e}");
-    }
+    if changed { settings.save(path) } else { Ok(()) }
 }
 
 /// Called by the overlay page when an animation has finished.

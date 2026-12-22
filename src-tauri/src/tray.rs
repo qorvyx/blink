@@ -1,19 +1,25 @@
-//! The tray icon: the app's only always-visible UI for now.
+//! The tray icon and its menu. Choices made here go through `control`, which
+//! changes and saves the settings and calls the `show_*` functions below to
+//! bring the menu up to date (also when the change came from the settings window).
+//!
+//! Everything here runs on the main thread (setup, menu events and sync
+//! commands). That is why `TrayItems` locks may be held across menu calls:
+//! those would otherwise wait for the main thread.
 
 use crate::{
-    AppState,
-    overlay::{self, AnimationInfo, Preset},
-    platform,
+    AppState, control,
+    overlay::{AnimationInfo, Preset},
     scheduler::Command,
-    settings::{LoadError, Settings},
 };
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Mutex, atomic::Ordering},
+    time::Duration,
+};
 use tauri::{
     AppHandle, Manager, Wry,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
     tray::TrayIconBuilder,
 };
-use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_opener::OpenerExt as _;
 
 const INTERVALS: &[(u64, &str)] = &[
@@ -47,12 +53,11 @@ struct OptionMenuUi {
 const ANIM_PREFIX: &str = "anim:";
 /// Option menu item ids: "opt:<menu index>:<item index>".
 const OPT_PREFIX: &str = "opt:";
-/// Per-animation menus go right after the Animation menu.
-const OPTION_MENUS_AT: usize = 6;
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let current = app.state::<AppState>().settings.lock().unwrap().interval_secs;
 
+    let open_settings = MenuItem::with_id(app, "open_settings", "Open settings", true, None::<&str>)?;
     let blink_now = MenuItem::with_id(app, "blink_now", "Blink now", true, None::<&str>)?;
     let skip = MenuItem::with_id(app, "skip", "Skip next reminder", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause reminders", true, false, None::<&str>)?;
@@ -70,8 +75,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let every = Submenu::with_items(app, "Remind every", true, &interval_refs)?;
     let animation_menu = Submenu::new(app, "Animation", true)?;
 
-    let autostart_on = app.autolaunch().is_enabled().unwrap_or(false);
-    let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, autostart_on, None::<&str>)?;
+    let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, control::autostart_on(app), None::<&str>)?;
     let edit = MenuItem::with_id(app, "edit_settings", "Edit settings file", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload_settings", "Reload settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Blink", true, None::<&str>)?;
@@ -79,7 +83,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     let menu = Menu::with_items(
         app,
-        &[&blink_now, &skip, &pause, &snooze, &sep()?, &animation_menu, &every, &sep()?, &autostart, &edit, &reload, &sep()?, &quit],
+        &[
+            &open_settings, &sep()?,
+            &blink_now, &skip, &pause, &snooze, &sep()?,
+            &animation_menu, &every, &sep()?,
+            &autostart, &edit, &reload, &sep()?,
+            &quit,
+        ],
     )?;
 
     app.manage(TrayItems {
@@ -168,6 +178,9 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
         let _ = items.menu.remove(&old.submenu);
     }
     let settings = state.settings.lock().unwrap().clone();
+    // They go right after the Animation menu.
+    let top_level = items.menu.items().unwrap_or_default();
+    let first = top_level.iter().position(|i| i.id() == items.animation_menu.id()).map_or(0, |i| i + 1);
     for m in menus {
         // Ids and position use the index this menu will have in `ui`, so they
         // stay aligned when an earlier menu failed to build.
@@ -184,7 +197,7 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
                 Err(e) => log::warn!("could not add menu item {}: {e}", preset.name),
             }
         }
-        if let Err(e) = items.menu.insert(&submenu, OPTION_MENUS_AT + mi) {
+        if let Err(e) = items.menu.insert(&submenu, first + mi) {
             log::warn!("could not add {} menu: {e}", m.title);
             continue;
         }
@@ -192,7 +205,9 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
     }
 }
 
-fn refresh_option_checks(app: &AppHandle, items: &TrayItems) {
+/// Ticks the option menu items that match the settings.
+pub fn show_options(app: &AppHandle) {
+    let items = app.state::<TrayItems>();
     let settings = app.state::<AppState>().settings.lock().unwrap().clone();
     for m in items.option_menus.lock().unwrap().iter() {
         for (preset, item) in &m.items {
@@ -208,68 +223,45 @@ fn apply_choice(app: &AppHandle, items: &TrayItems, menu: usize, item: usize) {
         ui.get(menu).and_then(|m| m.items.get(item)).map(|(p, _)| p.clone())
     };
     let Some(preset) = preset else { return };
-    let state = app.state::<AppState>();
-    {
-        let mut s = state.settings.lock().unwrap();
-        s.apply_options(&preset.options);
-        if let Err(e) = s.save(&state.settings_path) {
-            log::warn!("could not save settings: {e}");
-        }
-    }
-    refresh_option_checks(app, items);
-    send(app, Command::BlinkNow);
+    let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
+    control::set_options(app, &current, &preset.options);
+    control::send(app, Command::BlinkNow);
 }
 
-fn apply_animation_ui(items: &TrayItems, id: &str) {
-    for (a, item) in items.animations.lock().unwrap().iter() {
-        let _ = item.set_checked(a == id);
+/// Ticks the chosen animation and shows its option menus.
+pub fn show_animation(app: &AppHandle) {
+    let items = app.state::<TrayItems>();
+    let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
+    for (id, item) in items.animations.lock().unwrap().iter() {
+        let _ = item.set_checked(*id == current);
     }
-}
-
-/// Switches animation, saves, and plays it once so the choice is visible.
-fn set_animation(app: &AppHandle, items: &TrayItems, id: &str) {
-    let state = app.state::<AppState>();
-    {
-        let mut s = state.settings.lock().unwrap();
-        s.animation = id.to_string();
-        if let Err(e) = s.save(&state.settings_path) {
-            log::warn!("could not save settings: {e}");
-        }
-    }
-    apply_animation_ui(items, id);
-    rebuild_option_menus(app, items);
-    send(app, Command::BlinkNow);
+    rebuild_option_menus(app, &items);
 }
 
 fn tooltip(interval: u64) -> String {
-    format!("Blink: reminding every {interval} s")
-}
-
-fn send(app: &AppHandle, cmd: Command) {
-    let _ = app.state::<AppState>().scheduler.send(cmd);
+    match (interval / 60, interval % 60) {
+        (0, secs) => format!("Blink: reminding every {secs} s"),
+        (mins, 0) => format!("Blink: reminding every {mins} min"),
+        (mins, secs) => format!("Blink: reminding every {mins} min {secs} s"),
+    }
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let items = app.state::<TrayItems>();
     match event.id().as_ref() {
-        "blink_now" => send(app, Command::BlinkNow),
-        "skip" => send(app, Command::SkipNext),
+        "open_settings" => control::open_window(app),
+        "blink_now" => control::send(app, Command::BlinkNow),
+        "skip" => control::send(app, Command::SkipNext),
         "pause" => {
             let paused = items.pause.is_checked().unwrap_or(false);
-            send(app, Command::SetPaused(paused));
+            control::set_paused(app, paused);
         }
-        "snooze" => {
-            let _ = items.pause.set_checked(false);
-            send(app, Command::Snooze(Duration::from_secs(30 * 60)));
-        }
+        "snooze" => control::snooze(app, Duration::from_secs(30 * 60)),
         "autostart" => {
-            let al = app.autolaunch();
-            let result = if al.is_enabled().unwrap_or(false) { al.disable() } else { al.enable() };
-            if let Err(e) = result {
-                log::warn!("could not change start-at-login: {e}");
+            let on = !control::autostart_on(app);
+            if let Err(e) = control::set_autostart(app, on) {
+                log::warn!("{e}");
             }
-            // The click already flipped the tick; show what is really set.
-            let _ = items.autostart.set_checked(al.is_enabled().unwrap_or(false));
         }
         "edit_settings" => {
             let path = app.state::<AppState>().settings_path.clone();
@@ -277,7 +269,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
                 log::warn!("could not open settings file: {e}");
             }
         }
-        "reload_settings" => reload_settings(app, &items),
+        "reload_settings" => control::reload(app),
         "quit" => app.exit(0),
         id if id.starts_with(OPT_PREFIX) => {
             let mut parts = id[OPT_PREFIX.len()..].split(':').map(|n| n.parse::<usize>());
@@ -285,70 +277,35 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
                 apply_choice(app, &items, m, i);
             }
         }
-        id if id.starts_with(ANIM_PREFIX) => set_animation(app, &items, &id[ANIM_PREFIX.len()..]),
+        id if id.starts_with(ANIM_PREFIX) => {
+            control::set_animation(app, &id[ANIM_PREFIX.len()..]);
+            control::send(app, Command::BlinkNow);
+        }
         id => {
             if let Some(secs) = id.strip_prefix("every_").and_then(|s| s.parse::<u64>().ok()) {
-                set_interval(app, &items, secs);
+                control::set_interval(app, secs);
             }
         }
     }
 }
 
-/// Re-reads the settings file and applies it like a fresh start would:
-/// same animation sync as when the overlay page loads, tray rebuilt, new
-/// countdown and idle timeout. Unlike startup, a broken file is left where
-/// it is and the current settings stay in use, so a typo can be fixed and
-/// reloaded again; a deleted file is written back from the current settings.
-fn reload_settings(app: &AppHandle, items: &TrayItems) {
-    let state = app.state::<AppState>();
-    let mut fresh = match Settings::try_load(&state.settings_path) {
-        Ok(s) => s,
-        Err(LoadError::Read(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            let s = state.settings.lock().unwrap();
-            match s.save(&state.settings_path) {
-                Ok(()) => log::warn!("{} was missing; wrote the current settings back", state.settings_path.display()),
-                Err(e) => log::warn!("{} is missing and could not be recreated: {e}", state.settings_path.display()),
-            }
-            return;
-        }
-        Err(e) => {
-            log::warn!(
-                "not reloading {}: {e}; keeping the current settings (the file was not changed)",
-                state.settings_path.display()
-            );
-            return;
-        }
-    };
-    let animations = state.animations.lock().unwrap().clone();
-    overlay::sync_settings(&mut fresh, &animations, &state.settings_path);
-    let (interval, idle_ms) = (fresh.interval_secs, fresh.idle_after_secs * 1000);
-    *state.settings.lock().unwrap() = fresh;
-    apply_interval_ui(app, items, interval);
-    // Ticks the chosen animation and rebuilds its option menus.
-    set_animations(app, &animations);
-    platform::set_idle_timeout(idle_ms);
-    send(app, Command::Reschedule);
-    log::info!("settings reloaded");
-}
-
-fn set_interval(app: &AppHandle, items: &TrayItems, secs: u64) {
-    let state = app.state::<AppState>();
-    {
-        let mut s = state.settings.lock().unwrap();
-        s.interval_secs = secs;
-        if let Err(e) = s.save(&state.settings_path) {
-            log::warn!("could not save settings: {e}");
-        }
-    }
-    apply_interval_ui(app, items, secs);
-    send(app, Command::Reschedule);
-}
-
-fn apply_interval_ui(app: &AppHandle, items: &TrayItems, secs: u64) {
-    for (s, item) in &items.intervals {
+/// Ticks the matching interval (none for a custom one) and updates the tooltip.
+pub fn show_interval(app: &AppHandle) {
+    let secs = app.state::<AppState>().settings.lock().unwrap().interval_secs;
+    for (s, item) in &app.state::<TrayItems>().intervals {
         let _ = item.set_checked(*s == secs);
     }
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(tooltip(secs)));
     }
+}
+
+pub fn show_paused(app: &AppHandle) {
+    let paused = app.state::<AppState>().paused.load(Ordering::Relaxed);
+    let _ = app.state::<TrayItems>().pause.set_checked(paused);
+}
+
+/// Shows what is really set: a click flips the tick even if the change failed.
+pub fn show_autostart(app: &AppHandle) {
+    let _ = app.state::<TrayItems>().autostart.set_checked(control::autostart_on(app));
 }

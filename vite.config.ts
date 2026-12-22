@@ -1,8 +1,10 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 
-// Two pages: the real overlay (loaded by the app) and a browser playground
-// for tuning animations with hot reload (`pnpm dev`, open /preview.html).
+// The app loads the overlay and the settings window (which shows
+// settings-preview.html in an iframe). preview.html is a browser playground for
+// tuning animations with hot reload (`pnpm dev`, open /preview.html); it is not
+// part of the build.
 export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
@@ -11,7 +13,8 @@ export default defineConfig({
     rollupOptions: {
       input: {
         overlay: resolve(__dirname, "index.html"),
-        preview: resolve(__dirname, "preview.html"),
+        settings: resolve(__dirname, "settings.html"),
+        settingsPreview: resolve(__dirname, "settings-preview.html"),
       },
     },
   },

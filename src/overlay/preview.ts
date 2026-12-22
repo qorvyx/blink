@@ -1,6 +1,6 @@
 // Browser playground: `pnpm dev`, then open http://localhost:1420/preview.html.
 // Edit an animation file and it hot-reloads here; no app rebuild needed.
-import { animations } from "./animations";
+import { animations, mergedOptions } from "./animations";
 import "./overlay.css";
 
 const stage = document.getElementById("stage")!;
@@ -23,7 +23,7 @@ button.addEventListener("click", async () => {
   const anim = animations[picker.value];
   let opts = anim.defaults;
   try {
-    opts = { ...anim.defaults, ...JSON.parse(optionsBox.value) };
+    opts = mergedOptions(anim, JSON.parse(optionsBox.value));
   } catch {
     optionsBox.setCustomValidity("Options must be valid JSON");
     optionsBox.reportValidity();

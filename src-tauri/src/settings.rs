@@ -4,10 +4,17 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{fs, io, path::Path};
+use std::{fs, io, ops::RangeInclusive, path::Path};
 
 /// Bump when the file format changes, and add a step to `migrate`.
 pub const SETTINGS_VERSION: u32 = 3;
+
+// The settings window's sliders start at the same minimums: `stopsFrom` in src/settings/main.ts.
+
+/// Allowed seconds between reminders.
+pub const INTERVAL_SECS: RangeInclusive<u64> = 5..=3600;
+/// Allowed seconds without input before you count as away.
+pub const IDLE_AFTER_SECS: RangeInclusive<u32> = 10..=3600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -125,8 +132,19 @@ impl Settings {
             // v1 had only "eyelids", so it was never a real choice: use the eyes default of that time.
             self.animation = "eyes".into();
         }
-        // v2 -> v3 used to turn "one-eye" into "eyes" with one eye. "one-eye" is
-        // a real animation again, so it is kept as is; nothing else changed in v3.
+        // "one-eye" was removed: "eyes" shows the same eye with `count` 1, and
+        // has the same options. Checked by id, not by version, so it also works
+        // for a file without a version. Must happen before `sync_animations`,
+        // which drops the options of animations that no longer exist.
+        if self.animation == "one-eye" {
+            let mut options = match self.animation_options.remove("one-eye") {
+                Some(Value::Object(options)) => options,
+                _ => Map::new(),
+            };
+            options.insert("count".into(), json!(1));
+            self.animation = "eyes".into();
+            self.apply_options("eyes", &options);
+        }
         if self.version > SETTINGS_VERSION {
             // Keep the higher number so saving never stamps the file down to
             // a version it isn't; fields this build doesn't know are dropped.
@@ -145,14 +163,20 @@ impl Settings {
         self.animation_options.get(&self.animation).cloned().unwrap_or_else(|| json!({}))
     }
 
-    /// Sets some options of the chosen animation.
-    pub fn apply_options(&mut self, patch: &Map<String, Value>) {
-        let entry = self.animation_options.entry(self.animation.clone()).or_insert_with(|| json!({}));
+    /// Sets some options of one animation (not necessarily the chosen one).
+    /// Its other options keep their values.
+    pub fn apply_options(&mut self, id: &str, patch: &Map<String, Value>) {
+        let entry = self.animation_options.entry(id.to_string()).or_insert_with(|| json!({}));
         if let Some(obj) = entry.as_object_mut() {
             for (k, v) in patch {
                 obj.insert(k.clone(), v.clone());
             }
         }
+    }
+
+    /// Puts every option of one animation back to its default.
+    pub fn reset_options(&mut self, id: &str, defaults: &Map<String, Value>) {
+        self.animation_options.insert(id.to_string(), Value::Object(defaults.clone()));
     }
 
     /// True if the chosen animation's options already have these values.
@@ -209,9 +233,15 @@ impl Settings {
     }
 
     fn sanitized(mut self) -> Self {
-        self.interval_secs = self.interval_secs.clamp(5, 3600);
-        self.idle_after_secs = self.idle_after_secs.clamp(10, 3600);
+        self.sanitize();
         self
+    }
+
+    /// Brings the numbers within their limits. Used for the file and for
+    /// changes from the settings window, so both follow the same rules.
+    pub fn sanitize(&mut self) {
+        self.interval_secs = self.interval_secs.clamp(*INTERVAL_SECS.start(), *INTERVAL_SECS.end());
+        self.idle_after_secs = self.idle_after_secs.clamp(*IDLE_AFTER_SECS.start(), *IDLE_AFTER_SECS.end());
     }
 }
 
@@ -261,22 +291,63 @@ mod tests {
         let large = json!({ "size": 300 });
         let large = large.as_object().unwrap();
         assert!(!s.has_options(large));
-        s.apply_options(large);
+        s.apply_options("cat", large);
         assert!(s.has_options(large));
         assert!(s.has_options(json!({ "size": 300.0 }).as_object().unwrap()));
     }
 
     #[test]
-    fn v2_one_eye_is_kept_with_its_options() {
+    fn options_change_and_reset_for_one_animation_only() {
+        let mut s = Settings::default(); // "cat" is chosen
+        s.animation_options.insert("cat".into(), json!({ "size": 300 }));
+        s.animation_options.insert("tv".into(), json!({ "darkness": 0.8, "speed": 2 }));
+        s.apply_options("tv", json!({ "speed": 0.5 }).as_object().unwrap());
+        assert_eq!(s.animation_options["tv"], json!({ "darkness": 0.8, "speed": 0.5 }));
+        s.reset_options("tv", json!({ "darkness": 0.55, "speed": 1 }).as_object().unwrap());
+        assert_eq!(s.animation_options["tv"], json!({ "darkness": 0.55, "speed": 1 }));
+        assert_eq!(s.animation_options["cat"], json!({ "size": 300 }));
+    }
+
+    #[test]
+    fn one_eye_becomes_eyes_with_one_eye() {
         let s: Settings = serde_json::from_str(
-            r#"{ "version": 2, "animation": "one-eye", "animation_options": { "one-eye": { "size": 300 } } }"#,
+            r##"{ "version": 3, "animation": "one-eye", "interval_secs": 60, "pause_when_idle": false, "animation_options": {
+                "one-eye": { "eyeSize": 240, "irisColor": "#2680c2", "count": 1, "gone": true },
+                "eyes": { "eyeSize": 90, "irisColor": "#7a5ca3", "count": 2, "lashes": false },
+                "cat": { "size": 340 } } }"##,
+        )
+        .unwrap();
+        let mut s = s.migrate();
+        let eyes = json!({ "eyeSize": 90, "irisColor": "#7a5ca3", "count": 2, "lashes": true, "speed": 1 });
+        let cat = json!({ "size": 240 });
+        s.sync_animations([("cat", cat.as_object().unwrap()), ("eyes", eyes.as_object().unwrap())]);
+        assert_eq!(s.animation, "eyes");
+        assert_eq!(
+            s.current_options(),
+            json!({ "eyeSize": 240, "irisColor": "#2680c2", "count": 1, "lashes": false, "speed": 1 })
+        );
+        assert_eq!(s.animation_options["cat"], json!({ "size": 340 }));
+        assert!(!s.animation_options.contains_key("one-eye"));
+        assert_eq!((s.interval_secs, s.pause_when_idle), (60, false));
+    }
+
+    #[test]
+    fn one_eye_without_version_or_options_still_shows_one_eye() {
+        let s: Settings = serde_json::from_str(r#"{ "animation": "one-eye" }"#).unwrap();
+        let s = s.migrate();
+        assert_eq!(s.animation, "eyes");
+        assert_eq!(s.current_options(), json!({ "count": 1 }));
+    }
+
+    #[test]
+    fn eyes_keep_two_eyes_when_one_eye_was_not_chosen() {
+        let s: Settings = serde_json::from_str(
+            r#"{ "version": 3, "animation": "tv", "animation_options": { "one-eye": { "count": 1 }, "eyes": { "count": 2 } } }"#,
         )
         .unwrap();
         let s = s.migrate();
-        assert_eq!(s.animation, "one-eye");
-        assert_eq!(s.current_options(), json!({ "size": 300 }));
-        assert!(!s.animation_options.contains_key("eyes"));
-        assert_eq!(s.version, SETTINGS_VERSION);
+        assert_eq!(s.animation, "tv");
+        assert_eq!(s.animation_options["eyes"], json!({ "count": 2 }));
     }
 
     #[test]

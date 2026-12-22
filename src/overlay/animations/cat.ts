@@ -1,6 +1,8 @@
 import type { BlinkAnimation } from "./types";
-import { EASE, Scene, blinkCount, choiceMenu, clamp, fadeTrack, inked, nextId, pinBottom, pivot, sizeMenu, svg, type Key } from "./kit";
-import "./cat.css";
+import {
+  EASE, Scene, blinkCount, choiceMenu, clamp, colorMenu, darker, fadeTrack, gradient, hinged, inked, mix, nextId,
+  pinBottom, pivot, sideMenu, sizeMenu, svg, type Key,
+} from "./kit";
 
 export interface CatOptions {
   /** Which part of the bottom edge the cat rises from. */
@@ -13,6 +15,13 @@ export interface CatOptions {
   /** Muzzle, blaze, chest and paws. */
   creamColor: string;
   eyeColor: string;
+  /** The curve of the shut eye; must stand out from the fur. */
+  closedEyeColor: string;
+  /** Tabby markings on the head, back and tail. */
+  stripes: boolean;
+  /** A collar with a bell that swings. */
+  collar: boolean;
+  collarColor: string;
   /** Light rim around the cat so a dark cat shows on dark screens. */
   rimColor: string;
   speed: number;
@@ -47,12 +56,23 @@ export const cat: BlinkAnimation<CatOptions> = {
     furColor: "#2e2536",
     creamColor: "#f4eef6",
     eyeColor: "#e9c64a",
+    closedEyeColor: "#f4eef6",
+    stripes: false,
+    collar: false,
+    collarColor: "#d64550",
     rimColor: "rgba(247, 243, 251, 0.85)",
     speed: 1,
   },
   menus: [
     sizeMenu("size", [160, 240, 340, 480]),
-    choiceMenu("Position", "side", [["Bottom left", "left"], ["Bottom center", "center"], ["Bottom right", "right"]]),
+    sideMenu(),
+    choiceMenu("Collar", "collar", [["No collar", false], ["Collar with bell", true]]),
+    colorMenu([
+      ["Tuxedo", { furColor: "#2e2536", creamColor: "#f4eef6", eyeColor: "#e9c64a", closedEyeColor: "#f4eef6", rimColor: "rgba(247, 243, 251, 0.85)", stripes: false }],
+      ["Ginger", { furColor: "#d47a2a", creamColor: "#fff3e2", eyeColor: "#9cc04c", closedEyeColor: "#4a2208", rimColor: "rgba(255, 246, 234, 0.9)", stripes: true }],
+      ["Grey", { furColor: "#75808e", creamColor: "#eef1f4", eyeColor: "#f0a83a", closedEyeColor: "#ffffff", rimColor: "rgba(245, 248, 251, 0.9)", stripes: true }],
+      ["White", { furColor: "#f1ece6", creamColor: "#ffffff", eyeColor: "#58aee2", closedEyeColor: "#4a3f47", rimColor: "rgba(98, 84, 94, 0.85)", stripes: false }],
+    ]),
   ],
 
   async play(stage, o, reducedMotion) {
@@ -63,11 +83,7 @@ export const cat: BlinkAnimation<CatOptions> = {
     const fur = { fill: o.furColor, stroke: o.rimColor, "stroke-width": 3, "stroke-linejoin": "round" };
 
     // --- Eyes: lemon-shaped, tilted up at the outer corners. -----------------
-    const gradient = svg("radialGradient", { id: irisId, cx: "50%", cy: "45%", r: "60%" }, [
-      svg("stop", { offset: "0%", "stop-color": "#fff6c4" }),
-      svg("stop", { offset: "55%", "stop-color": o.eyeColor }),
-      svg("stop", { offset: "100%", "stop-color": "#a8741c" }),
-    ]);
+    const iris = gradient(irisId, [[0, mix(o.eyeColor, "#fffee6", 80)], [0.55, o.eyeColor], [1, mix(o.eyeColor, "#672200", 50)]], { cx: "50%", cy: "45%", r: "60%" });
     const eye = (cx: number, tilt: number) => {
       const cy = 108;
       const clip = nextId("cat-eye");
@@ -76,8 +92,10 @@ export const cat: BlinkAnimation<CatOptions> = {
       const lower = pivot(svg("rect", { x: cx - 24, y: cy, width: 48, height: 18, fill: o.furColor }), "50% 100%");
       const closed = svg("path", {
         d: `M${cx - 18} ${cy + 1} Q${cx} ${cy + 12} ${cx + 18} ${cy + 1}`,
-        fill: "none", stroke: o.creamColor, "stroke-width": 3.2, "stroke-linecap": "round", opacity: 0,
+        fill: "none", stroke: o.closedEyeColor, "stroke-width": 3.2, "stroke-linecap": "round", opacity: 0,
       });
+      // Dark "eyeliner": defines the open eye and hides the clip's soft edge.
+      const liner = svg("ellipse", { cx, cy, rx: 18, ry: 14, fill: "none", stroke: INK, "stroke-width": 2.4 });
       const g = svg("g", { transform: `rotate(${tilt} ${cx} ${cy})` }, [
         svg("clipPath", { id: clip }, [svg("ellipse", { cx, cy, rx: 18, ry: 14 })]),
         svg("g", { "clip-path": `url(#${clip})` }, [
@@ -88,11 +106,10 @@ export const cat: BlinkAnimation<CatOptions> = {
           upper,
           lower,
         ]),
-        // Dark "eyeliner": defines the eye and hides the clip's soft edge.
-        svg("ellipse", { cx, cy, rx: 18, ry: 14, fill: "none", stroke: INK, "stroke-width": 2.4 }),
+        liner,
         closed,
       ]);
-      return { g, pupil, upper, lower, closed };
+      return { g, pupil, upper, lower, closed, liner };
     };
     const eyes = [eye(88, 10), eye(152, -10)];
 
@@ -111,9 +128,12 @@ export const cat: BlinkAnimation<CatOptions> = {
         side === "left" ? "100% 50%" : "0% 50%");
     };
     const whiskerPair = [whiskers("left"), whiskers("right")];
+    const markings = (d: string, width: number) =>
+      o.stripes ? [svg("path", { d, fill: "none", stroke: darker(o.furColor, 34), "stroke-width": width, "stroke-linecap": "round" })] : [];
     const head = pivot(svg("g", {}, [
       ...ears,
       svg("path", { d: HEAD, ...fur }),
+      ...markings("M120 55 V76 M106 56 Q105 68 110 78 M134 56 Q135 68 130 78 M52 112 Q60 113 65 117 M51 127 Q59 126 65 128 M188 112 Q180 113 175 117 M189 127 Q181 126 175 128", 5),
       svg("path", { d: MUZZLE, fill: o.creamColor }),
       ...eyes.map((e) => e.g),
       svg("path", { d: "M113 134 Q120 130 127 134 Q123 142 120 142 Q117 142 113 134 Z", fill: "#e48aa6" }),
@@ -124,6 +144,7 @@ export const cat: BlinkAnimation<CatOptions> = {
     // --- Body, paws and tail. ---------------------------------------------------
     const tail = pivot(svg("g", {}, [
       ...inked("path", { d: TAIL }, 12, o.furColor, o.rimColor, 5),
+      ...markings("M224 185 l8 9 M236 170 l11 5 M234 152 l12 -2 M236 133 l10 5", 4.5),
     ]), "0% 100%");
     const paw = (cx: number) =>
       pivot(svg("g", {}, [
@@ -132,13 +153,25 @@ export const cat: BlinkAnimation<CatOptions> = {
       ]), "50% 100%");
     const paws = [paw(86), paw(154)];
 
+    const bell = hinged(120, 189, [
+      svg("circle", { cx: 120, cy: 196, r: 7, fill: "#f2c14e", stroke: "#7a5312", "stroke-width": 1.8 }),
+      svg("path", { d: "M114 196 H126 M120 197 V202", stroke: "#7a5312", "stroke-width": 1.8, "stroke-linecap": "round" }),
+      svg("circle", { cx: 117.5, cy: 192.5, r: 1.6, fill: "#fff" }),
+    ]);
+    const collar = o.collar ? [
+      ...inked("path", { d: "M76 172 Q120 202 164 172" }, 7.5, o.collarColor, darker(o.collarColor, 50), 3),
+      bell.el,
+    ] : [];
+
     const mirror = o.side === "right"; // the tail points toward the middle of the screen
-    const art = svg("svg", { viewBox: "-20 0 280 214", class: "cat" }, [
-      svg("defs", {}, [gradient]),
+    const art = svg("svg", { viewBox: "-20 0 280 214" }, [
+      svg("defs", {}, [iris]),
       svg("g", mirror ? { transform: "translate(240 0) scale(-1 1)" } : {}, [
         tail,
         svg("path", { d: BODY, ...fur }),
+        ...markings("M42 184 Q54 188 66 184 M36 200 Q48 204 62 200 M198 184 Q186 188 174 184 M204 200 Q192 204 178 200", 5),
         svg("ellipse", { cx: 120, cy: 204, rx: 34, ry: 40, fill: o.creamColor }),
+        ...collar,
         head,
         ...paws,
       ]),
@@ -205,6 +238,8 @@ export const cat: BlinkAnimation<CatOptions> = {
       animate(e.upper, up);
       animate(e.lower, low);
       animate(e.closed, shut);
+      // On light fur an outline left around a shut eye would look like spectacles.
+      animate(e.liner, shut.map(([ms, k, ease]): Key => [ms, { opacity: k.opacity === 1 ? 0 : 1 }, ease]));
     }
 
     if (!reducedMotion) {
@@ -281,6 +316,14 @@ export const cat: BlinkAnimation<CatOptions> = {
           [at + t(360), { transform: "translateY(0) scaleY(1)", opacity: 1 }],
         ]);
       });
+
+      // The bell swings from the landing, and tinkles as the head tilts back up.
+      const swing = (from: number, r: number): Key[] => [
+        [from, { transform: "rotate(0deg)" }, EASE.out], [from + t(90), { transform: `rotate(${r}deg)` }, EASE.inOut],
+        [from + t(240), { transform: `rotate(${-r * 0.7}deg)` }, EASE.inOut], [from + t(390), { transform: `rotate(${r * 0.35}deg)` }, EASE.inOut],
+        [from + t(520), { transform: "rotate(0deg)" }],
+      ];
+      animate(bell.move, [...swing(LAND, 26), ...blinks.flatMap((b) => swing(b.opening, 18))]);
 
       // The tail swishes the whole time.
       const swish: Key[] = [[0, { transform: "rotate(-6deg)" }, EASE.inOut]];

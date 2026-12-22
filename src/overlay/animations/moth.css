@@ -1,0 +1,12 @@
+/* Moth wings */
+.moth {
+  position: absolute;
+  aspect-ratio: 4 / 3;
+}
+.moth-flight,
+.moth-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}

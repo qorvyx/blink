@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Blink settings</title>
+    <link rel="stylesheet" href="/src/settings/settings.css" />
+  </head>
+  <body>
+    <h1 class="sr-only">Blink settings</h1>
+    <div id="message" class="message" role="alert" hidden></div>
+
+    <section class="hero" aria-labelledby="animation-name">
+      <div id="screen" class="screen" title="Click to replay">
+        <iframe id="preview" src="/settings-preview.html" title="Preview of the animation" tabindex="-1" inert></iframe>
+      </div>
+      <div class="hero-bar">
+        <h2 id="animation-name"></h2>
+        <div class="hero-actions">
+          <button id="replay" type="button">Replay</button>
+          <button id="blink-now" type="button" class="primary" title="Plays once on your real screen">Blink now</button>
+        </div>
+      </div>
+    </section>
+
+    <form id="picker" class="picker" aria-label="Animation"></form>
+
+    <main class="controls">
+      <section aria-labelledby="customize-title">
+        <div class="section-head">
+          <h2 id="customize-title">Customize</h2>
+          <button id="reset" type="button" class="quiet">Reset to default</button>
+        </div>
+        <p id="reset-note" class="note" role="status"></p>
+        <div id="options" class="stack"></div>
+      </section>
+
+      <section aria-labelledby="timing-title">
+        <h2 id="timing-title">Timing</h2>
+        <div id="timing" class="stack"></div>
+      </section>
+
+      <section aria-labelledby="behavior-title">
+        <h2 id="behavior-title">Behavior</h2>
+        <div id="behavior" class="stack"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/settings/main.ts"></script>
+  </body>
+</html>

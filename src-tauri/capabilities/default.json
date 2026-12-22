@@ -3,5 +3,5 @@
   "identifier": "overlay",
   "description": "The overlay only listens for play events and reports back.",
   "windows": ["overlay"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "allow-overlay-ready", "allow-overlay-done"]
 }

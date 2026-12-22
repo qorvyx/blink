@@ -3,7 +3,7 @@
 // No timers or animation loops run here between reminders.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { animations, DEFAULT_ANIMATION } from "./animations";
+import { animations, DEFAULT_ANIMATION, mergedOptions } from "./animations";
 import "./overlay.css";
 
 interface PlayRequest {
@@ -33,7 +33,7 @@ async function play(req: PlayRequest) {
   const started = performance.now();
   let error: string | null = null;
   try {
-    await anim.play(stage, { ...anim.defaults, ...req.options }, reducedMotion.matches);
+    await anim.play(stage, mergedOptions(anim, req.options), reducedMotion.matches);
   } catch (err) {
     error = String(err);
   } finally {
