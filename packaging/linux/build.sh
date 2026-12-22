@@ -10,7 +10,7 @@ engine=$(command -v podman || command -v docker) || { echo "podman or docker is 
 out=packaging/linux/out
 mkdir -p "$out"
 
-"$engine" build -t blink-build packaging/linux
+"$engine" build -t blink-build -f packaging/linux/Containerfile packaging/linux
 # The compiled dependencies stay in a volume, so the next build is quick.
 git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -cf - -T - |
   "$engine" run --rm -i -v blink-build-cache:/cache -e CARGO_BUILD_JOBS -e BUNDLES="$bundles" blink-build bash -euc '
