@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- An eye half way through a blink. docs/images/logo.svg is the same drawing, blinking. -->
-  <clipPath id="eye"><circle cx="256" cy="256" r="164"/></clipPath>
-  <rect width="512" height="512" rx="116" fill="#7a5ca3"/>
-  <g clip-path="url(#eye)">
-    <rect width="512" height="512" fill="#fff"/>
-    <circle cx="256" cy="282" r="86" fill="#2a1f33"/>
-    <circle cx="292" cy="320" r="21" fill="#fff"/>
-    <path d="M0 0H512V240L416 258Q256 296 96 258L0 240Z" fill="#d9c5f4"/>
+  <!-- The cartoon eye. docs/images/logo.svg is the same drawing, blinking. -->
+  <clipPath id="eye"><path d="M66 278Q256 92 446 278Q256 464 66 278Z"/></clipPath>
+  <rect width="512" height="512" rx="116" fill="#e9defa"/>
+  <g transform="translate(0 38)" fill="none" stroke="#2a1f33" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <g clip-path="url(#eye)" stroke="none">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="256" cy="278" r="82" fill="#7a5ca3"/>
+      <circle cx="256" cy="278" r="40" fill="#2a1f33"/>
+      <circle cx="286" cy="248" r="18" fill="#fff"/>
+    </g>
+    <path d="M66 278Q256 92 446 278Q256 464 66 278Z"/>
+    <path d="M118 190L78 136M186 142L162 78M256 126L256 58M326 142L350 78M394 190L434 136"/>
   </g>
-  <path d="M96 258Q256 296 416 258" fill="none" stroke="#2a1f33" stroke-width="28" stroke-linecap="round"/>
-  <path d="M110 262L66 290M402 262L446 290" stroke="#2a1f33" stroke-width="28" stroke-linecap="round"/>
 </svg>

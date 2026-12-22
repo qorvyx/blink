@@ -3,27 +3,22 @@
   <!-- app-icon.svg, blinking. Where CSS can't move paths, it stays still. -->
   <style>
     @media (prefers-reduced-motion: no-preference) {
-      .lid { animation: lid 5s infinite ease-in-out }
-      .line { animation: line 5s infinite ease-in-out }
-      .left { animation: left 5s infinite ease-in-out }
-      .right { animation: right 5s infinite ease-in-out }
+      .eye { animation: eye 4s infinite ease-in-out }
+      .lashes { animation: lashes 4s infinite ease-in-out }
     }
-    @keyframes lid { 0%, 78%, 92%, 100% { d: path("M0 0H512V240L416 258Q256 296 96 258L0 240Z") } 84%, 86% { d: path("M0 0H512V240L412 300Q256 540 100 300L0 240Z") } }
-    @keyframes line { 0%, 78%, 92%, 100% { d: path("M96 258Q256 296 416 258") } 84%, 86% { d: path("M100 300Q256 540 412 300") } }
-    @keyframes left { 0%, 78%, 92%, 100% { d: path("M110 262L66 290") } 84%, 86% { d: path("M122 330L78 366") } }
-    @keyframes right { 0%, 78%, 92%, 100% { d: path("M402 262L446 290") } 84%, 86% { d: path("M390 330L434 366") } }
+    @keyframes eye { 0%, 86%, 100% { d: path("M66 278Q256 92 446 278Q256 464 66 278Z") } 91%, 93% { d: path("M66 278Q256 400 446 278Q256 400 66 278Z") } }
+    @keyframes lashes { 0%, 86%, 100% { d: path("M118 190L78 136M186 142L162 78M256 126L256 58M326 142L350 78M394 190L434 136") } 91%, 93% { d: path("M112 332L84 376M180 356L162 408M256 364L256 420M332 356L350 408M400 332L428 376") } }
   </style>
-  <clipPath id="eye"><circle cx="256" cy="256" r="164"/></clipPath>
-  <rect width="512" height="512" rx="116" fill="#7a5ca3"/>
-  <g clip-path="url(#eye)">
-    <rect width="512" height="512" fill="#fff"/>
-    <circle cx="256" cy="282" r="86" fill="#2a1f33"/>
-    <circle cx="292" cy="320" r="21" fill="#fff"/>
-    <path class="lid" d="M0 0H512V240L416 258Q256 296 96 258L0 240Z" fill="#d9c5f4"/>
-  </g>
-  <g fill="none" stroke="#2a1f33" stroke-width="28" stroke-linecap="round">
-    <path class="line" d="M96 258Q256 296 416 258"/>
-    <path class="left" d="M110 262L66 290"/>
-    <path class="right" d="M402 262L446 290"/>
+  <clipPath id="eye"><path class="eye" d="M66 278Q256 92 446 278Q256 464 66 278Z"/></clipPath>
+  <rect width="512" height="512" rx="116" fill="#e9defa"/>
+  <g transform="translate(0 38)" fill="none" stroke="#2a1f33" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <g clip-path="url(#eye)" stroke="none">
+      <rect width="512" height="512" fill="#fff"/>
+      <circle cx="256" cy="278" r="82" fill="#7a5ca3"/>
+      <circle cx="256" cy="278" r="40" fill="#2a1f33"/>
+      <circle cx="286" cy="248" r="18" fill="#fff"/>
+    </g>
+    <path class="eye" d="M66 278Q256 92 446 278Q256 464 66 278Z"/>
+    <path class="lashes" d="M118 190L78 136M186 142L162 78M256 126L256 58M326 142L350 78M394 190L434 136"/>
   </g>
 </svg>
