@@ -5,6 +5,30 @@ blink. It never takes focus and clicks pass straight through it.
 
 Status: prototype (milestone 1), tested on Fedora 44 / KDE Plasma 6.8 (Wayland).
 
+## Install (Linux)
+
+Every package is for 64-bit PCs (x86_64) and systems from about 2022 on.
+
+| system | file | install |
+|---|---|---|
+| Debian 12+, Ubuntu 22.04+, Mint 21+ | `.deb` | `sudo apt install ./Blink_0.2.0_amd64.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./Blink-0.2.0-1.x86_64.rpm` |
+| openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./Blink-0.2.0-1.x86_64.rpm` |
+| Arch and others | AppImage | `chmod +x Blink_0.2.0_amd64.AppImage`, then run it |
+
+Then start Blink from the app menu and turn on *Start at login*. GNOME hides tray icons: install the
+"AppIndicator and KStatusNotifierItem Support" extension (Ubuntu has it already), or launch Blink a
+second time to open its settings.
+
+To make the packages, with podman or docker:
+
+```sh
+packaging/linux/build.sh    # .deb, .rpm and AppImage → packaging/linux/out/
+packaging/linux/test.sh     # installs them on clean systems and checks that reminders play
+```
+
+They are built on Ubuntu 22.04, because a program doesn't start on systems older than the one it was built on.
+
 ## Run
 
 ```sh
@@ -96,9 +120,13 @@ On Linux the file is `~/.config/app.blinkreminder.desktop/settings.json`:
 src-tauri/src/
   lib.rs           app setup, shared AppState
   scheduler.rs     one async task, sleeps to the next deadline; tray commands wake it.
+                   Also decides when the overlay page is loaded and unloaded.
                    Detects resume from sleep and restarts the countdown (no burst).
   overlay.rs       one hidden, transparent, click-through, non-focusable window,
-                   created once; show → emit "blink://play" → page reports done → hide.
+                   created once; show → play request → page reports done → hide.
+                   Its page is loaded for a reminder (about 0.3 s, still hidden) and
+                   unloaded 5 s after it, to save memory; it stays loaded if the
+                   next reminder is less than 15 s away.
                    A watchdog (30 s, longer for slow `speed`) hides it if the page
                    never answers; late answers from older runs are ignored.
   control.rs       changes and saves settings, for the tray and the settings window alike;
@@ -106,7 +134,7 @@ src-tauri/src/
                    which check everything the page sends
   tray.rs          open settings, blink now, skip, pause, pause 30 min, interval, start at login
   settings.rs      versioned JSON, atomic writes, defaults for missing fields
-  platform/        everything OS-specific, behind 4 functions:
+  platform/        everything OS-specific, behind a few functions:
     linux.rs       Wayland → overlay via XWayland; GTK no-focus hints;
                    idle via ext-idle-notify-v1; screen lock via logind
     fallback.rs    Windows/macOS placeholder (runs, no idle/lock detection yet)
@@ -133,16 +161,26 @@ Each window may only call its own commands: `src-tauri/build.rs` lists them all,
 - Binary 5.6 MB; about 68 KB of JavaScript (gzipped) for all the animations.
 - CPU: ~0.37 CPU-seconds per minute at a 20 s interval (≈0.6 % of one core), nearly all during
   animations; ~0 while waiting.
-- Memory: ~250 MB PSS total (app + WebKit network and web processes). This is the main cost
-  of using a webview; see roadmap.
+- Memory (PSS, software-rendered test session, 1600x900): about 75-85 MB while waiting, of which WebKit's
+  network process is 13 MB; about 220-235 MB for the ~10 s around a reminder, when the overlay page is
+  loaded. Keeping the page loaded all the time took about 250 MB in that session. On a real screen with
+  a GPU: about 147 MB while waiting and 260 MB while playing, instead of 320 MB all the time. The price is CPU time: about 1 CPU-second more per reminder in that session
+  (4.5 instead of 3.4 per minute at a 60 s interval). With an interval under about 25 s the page
+  stays loaded.
 
 ## Roadmap
 
-1. **Reduce memory**: try WebKit's minimal cache model and memory-pressure settings; compare
-   with creating the webview only for each reminder; if still heavy, render the overlay
-   natively (Rust + GPU) while keeping this web preview as the authoring tool.
+1. **Reduce memory further**, if it matters: what is left is GTK, WebKit and graphics libraries in the
+   app itself. Going lower means drawing the overlay natively (Rust + GPU), with this web preview as
+   the authoring tool. Tried without effect: WebKit's minimal cache model, turning off unused
+   features, `malloc_trim`. Turning off hardware acceleration draws nothing here.
 2. Native Wayland overlay via layer-shell (KDE, Sway, Hyprland); keep XWayland for GNOME.
 3. One overlay per monitor (after memory work).
 4. Windows and macOS platform modules; packaging (AppImage/deb/rpm/Flatpak, NSIS, dmg) and
    signed updates via GitHub Actions.
 5. Optional smart mode: local webcam blink detection.
+
+## License
+
+Copyright (C) 2026 The Blink authors. Blink is free software: you can use, change and share it under the
+[GNU General Public License](LICENSE), version 3 or any later version. It comes without any warranty.

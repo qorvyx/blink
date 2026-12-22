@@ -4,12 +4,16 @@
 //! Sway and Hyprland comes next, behind this same module.
 
 use gtk::prelude::*;
-use std::sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
 use tauri::WebviewWindow;
 use tokio::sync::OnceCell;
+use webkit2gtk::{WebProcessTerminationReason, WebViewExt};
 use wayland_client::{
     Connection, Dispatch, QueueHandle,
     globals::{GlobalListContents, registry_queue_init},
@@ -38,7 +42,7 @@ pub fn prepare_env() {
     }
 }
 
-pub fn configure_overlay(win: &WebviewWindow) {
+pub fn configure_overlay(win: &WebviewWindow, on_crash: impl Fn() + Send + 'static) {
     match win.gtk_window() {
         Ok(gtk_win) => {
             gtk_win.set_accept_focus(false);
@@ -49,6 +53,43 @@ pub fn configure_overlay(win: &WebviewWindow) {
         }
         Err(e) => log::warn!("could not configure overlay window: {e}"),
     }
+    let watched = win.with_webview(move |view| {
+        view.inner().connect_web_process_terminated(move |_, reason| {
+            if reason != WebProcessTerminationReason::TerminatedByApi {
+                on_crash();
+            }
+        });
+    });
+    if let Err(e) = watched {
+        log::warn!("could not watch the overlay page: {e}");
+    }
+}
+
+pub const CAN_UNLOAD_PAGE: bool = true;
+
+/// Ends the web process, which holds nearly all of the page's memory. Destroying
+/// the whole window instead would free no more, and WebKitGTK leaks a little
+/// (about 25 KB) with every webview it creates.
+pub fn unload_page(win: &WebviewWindow) {
+    let ended = win.with_webview(|view| {
+        view.inner().terminate_web_process();
+        // A moment later, once WebKit and the X server are done with the last frame.
+        gtk::glib::timeout_add_local_once(Duration::from_secs(1), free_shared_frames);
+    });
+    if let Err(e) = ended {
+        log::warn!("could not unload the overlay page: {e}");
+    }
+}
+
+/// Cairo sends frames to the X server through a pool of shared memory (up to
+/// 64 MB for a full HD screen), and keeps it when no frames are left: it only
+/// drops an empty pool when another shared surface is freed. So free a tiny one.
+fn free_shared_frames() {
+    let Some(display) = gtk::gdk::Display::default() else { return };
+    // Cairo counts a frame as done only once the X server has answered.
+    display.sync();
+    let root = gtk::gdk::Window::default_root_window();
+    drop(root.create_similar_image_surface(gtk::cairo::Format::ARgb32, 64, 64, 1));
 }
 
 // ---- Idle detection: Wayland ext-idle-notify-v1 -------------------------

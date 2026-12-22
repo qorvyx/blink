@@ -1,0 +1,15 @@
+# Builds the Linux packages on an old system on purpose: a program only runs on
+# systems whose glibc is at least as new as the one it was built with.
+# Ubuntu 22.04 is the oldest with WebKitGTK 4.1, which Tauri 2 needs.
+FROM docker.io/library/ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl file git patchelf pkg-config wget xdg-utils xz-utils \
+      libayatana-appindicator3-dev libgtk-3-dev librsvg2-dev libssl-dev libwebkit2gtk-4.1-dev libxdo-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs && npm install -g pnpm@10
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+# AppImage tools are AppImages themselves; containers have no FUSE to mount them.
+ENV APPIMAGE_EXTRACT_AND_RUN=1
+WORKDIR /src

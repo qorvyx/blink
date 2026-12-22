@@ -1,8 +1,8 @@
 // The overlay page. It sits in a hidden, transparent, click-through window
 // and does nothing until the Rust core asks it to play an animation.
-// No timers or animation loops run here between reminders.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+// No timers or animation loops run here between reminders. The core loads it
+// for a reminder and unloads it a little after, so it keeps no state.
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { animations, DEFAULT_ANIMATION, mergedOptions } from "./animations";
 import "./overlay.css";
 
@@ -19,6 +19,9 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 let activeRun: number | null = null;
 let nextRun = 0;
 
+/** The first frame of a new page is slow (WebKit sets up its graphics). Draw it empty, so it doesn't swallow the start of the animation. */
+const warmUp = () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
 async function play(req: PlayRequest) {
   if (activeRun !== null) {
     // The core only asks again after its watchdog gave up on the run still
@@ -33,6 +36,7 @@ async function play(req: PlayRequest) {
   const started = performance.now();
   let error: string | null = null;
   try {
+    if (run === 1) await warmUp();
     await anim.play(stage, mergedOptions(anim, req.options), reducedMotion.matches);
   } catch (err) {
     error = String(err);
@@ -42,7 +46,7 @@ async function play(req: PlayRequest) {
   }
 }
 
-await listen<PlayRequest>("blink://play", (e) => play(e.payload));
 await invoke("overlay_ready", {
+  onPlay: new Channel<PlayRequest>(play),
   animations: Object.values(animations).map((a) => ({ id: a.id, name: a.name, group: a.group ?? null, defaults: a.defaults, menus: a.menus ?? [] })),
 });

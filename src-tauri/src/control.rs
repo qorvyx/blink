@@ -348,7 +348,7 @@ pub fn settings_set_autostart(app: AppHandle, on: bool) -> Result<Snapshot, Stri
 
 #[tauri::command]
 pub fn settings_blink_now(app: AppHandle) -> Result<(), String> {
-    if !app.state::<AppState>().overlay_ready.load(Ordering::Acquire) {
+    if app.state::<AppState>().animations.lock().unwrap().is_empty() {
         return Err(STILL_STARTING.into());
     }
     send(&app, Command::BlinkNow);

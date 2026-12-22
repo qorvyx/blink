@@ -1,11 +1,12 @@
 //! The on-screen animation. One transparent, click-through, never-focused
-//! window is created at startup and kept hidden (unmapped) between reminders,
-//! so showing it is instant and it costs nothing while waiting.
+//! window is created at startup and kept hidden (unmapped) between reminders.
+//! Its page costs more memory than all the rest of Blink, so the page is loaded
+//! only around a reminder: the scheduler decides when (`load`, `unload`).
 
-use crate::{AppState, platform, settings::Settings};
+use crate::{AppState, control, platform, scheduler::Command, settings::Settings};
 use serde_json::{Value, json};
 use std::{sync::atomic::Ordering, time::Duration};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, ipc::Channel};
 
 pub const LABEL: &str = "overlay";
 /// Hide the overlay even if the page never reports back (e.g. it crashed).
@@ -24,7 +25,77 @@ fn watchdog_for(options: &Value) -> Duration {
     WATCHDOG.div_f64(speed).max(WATCHDOG)
 }
 
-pub fn create(app: &AppHandle) -> tauri::Result<()> {
+/// The overlay page's state.
+pub enum Page {
+    /// Not there: unloaded to save memory, or crashed.
+    Unloaded,
+    /// Loading; it hasn't called `overlay_ready` yet.
+    Loading,
+    /// Loaded and waiting for play requests on this channel.
+    Ready(Channel<Value>),
+}
+
+/// Loads the page unless that's done or under way, creating the window the
+/// first time. `Command::OverlayReady` follows once it can play.
+pub fn load(app: &AppHandle) -> tauri::Result<()> {
+    let state = app.state::<AppState>();
+    {
+        let mut page = state.overlay_page.lock().unwrap();
+        if !matches!(*page, Page::Unloaded) {
+            return Ok(());
+        }
+        *page = Page::Loading;
+    }
+    let result = match app.get_webview_window(LABEL) {
+        Some(win) => win.reload(),
+        None => create(app),
+    };
+    if result.is_err() {
+        *state.overlay_page.lock().unwrap() = Page::Unloaded;
+    }
+    result
+}
+
+/// Unloads the page to free its memory, unless an animation is playing or the
+/// platform can't.
+pub fn unload(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !platform::CAN_UNLOAD_PAGE {
+        return;
+    }
+    {
+        // No run can start in between: play() checks the page under this lock.
+        let _guard = state.overlay_lock.lock().unwrap();
+        let mut page = state.overlay_page.lock().unwrap();
+        if state.overlay_busy.load(Ordering::Acquire) || matches!(*page, Page::Unloaded) {
+            return;
+        }
+        *page = Page::Unloaded;
+    }
+    if let Some(win) = app.get_webview_window(LABEL) {
+        platform::unload_page(&win);
+        log::debug!("overlay unloaded");
+    }
+}
+
+/// The page's process crashed: ends its run, if any. The next reminder loads
+/// the page again.
+fn page_crashed(app: &AppHandle) {
+    log::warn!("the overlay page crashed");
+    let state = app.state::<AppState>();
+    *state.overlay_page.lock().unwrap() = Page::Unloaded;
+    // No new run can start until the page is loaded again, so this is the
+    // crashed one. Not ended here: this is the main thread (see `overlay_done`).
+    let generation = state.overlay_generation.load(Ordering::Acquire);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if app.state::<AppState>().overlay_busy.load(Ordering::Acquire) {
+            finish_run(&app, Some(generation));
+        }
+    });
+}
+
+fn create(app: &AppHandle) -> tauri::Result<()> {
     let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Blink")
         // Note: transparent() turns focus on, so the focus settings must follow it.
@@ -40,13 +111,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     // Click-through is set in show(): on Linux it needs a mapped window.
-    platform::configure_overlay(&win);
+    let handle = app.clone();
+    platform::configure_overlay(&win, move || page_crashed(&handle));
     Ok(())
 }
 
 /// An animation the overlay page knows, as it reports it on load.
 /// The page is the single source of truth for which animations exist.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct AnimationInfo {
     pub id: String,
     pub name: String,
@@ -59,35 +131,47 @@ pub struct AnimationInfo {
     pub menus: Vec<OptionMenu>,
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct OptionMenu {
     pub title: String,
     pub items: Vec<Preset>,
 }
 
 /// A named set of option values, applied when picked in the tray.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct Preset {
     pub name: String,
     pub options: serde_json::Map<String, serde_json::Value>,
 }
 
-/// Called by the overlay page once its scripts are loaded (again after a
-/// reload in development).
+/// Called by the overlay page once its scripts are loaded: at startup, then
+/// each time it's loaded for a reminder (and after a reload in development).
+/// It plays what it receives on `on_play`.
 #[tauri::command]
-pub fn overlay_ready(app: AppHandle, animations: Vec<AnimationInfo>) {
+pub fn overlay_ready(app: AppHandle, animations: Vec<AnimationInfo>, on_play: Channel<Value>) {
     let state = app.state::<AppState>();
-    let saved = sync_settings(&mut state.settings.lock().unwrap(), &animations, &state.settings_path);
-    if saved.is_err() {
-        // Only failures: Ok may mean there was nothing to save.
-        crate::control::record_save(&state, saved);
+    // Only when the list is new: rebuilding the tray menu at each reminder
+    // would disturb it while it's open.
+    if *state.animations.lock().unwrap() != animations {
+        let saved = sync_settings(&mut state.settings.lock().unwrap(), &animations, &state.settings_path);
+        if saved.is_err() {
+            // Only failures: Ok may mean there was nothing to save.
+            control::record_save(&state, saved);
+        }
+        *state.animations.lock().unwrap() = animations.clone();
+        crate::tray::set_animations(&app, &animations);
+        // A settings window opened very early is still waiting for this list.
+        control::notify(&app);
     }
-    *state.animations.lock().unwrap() = animations.clone();
-    crate::tray::set_animations(&app, &animations);
-    state.overlay_ready.store(true, Ordering::Release);
-    // A settings window opened very early is still waiting for this list.
-    crate::control::notify(&app);
-    log::info!("overlay ready");
+    {
+        let mut page = state.overlay_page.lock().unwrap();
+        if matches!(*page, Page::Unloaded) {
+            return; // given up on while it was loading
+        }
+        *page = Page::Ready(on_play);
+    }
+    log::debug!("overlay ready");
+    control::send(&app, Command::OverlayReady);
 }
 
 /// Makes `settings` match the page's animations (see `Settings::sync_animations`)
@@ -104,7 +188,7 @@ pub fn sync_settings(settings: &mut Settings, animations: &[AnimationInfo], path
 
 /// Called by the overlay page when an animation has finished.
 /// `error` is set if the animation failed, so page problems reach the log.
-/// `generation` is the one sent with "blink://play"; a report for an older
+/// `generation` is the one sent with the play request; a report for an older
 /// run (e.g. one the watchdog already gave up on) is ignored so it can't hide
 /// a later reminder. Missing means an old page: treated as current.
 // async: runs off the main thread, so finish_run() never holds its lock on
@@ -135,34 +219,38 @@ fn finish_run(app: &AppHandle, generation: Option<u64>) -> bool {
     true
 }
 
-pub fn play(app: &AppHandle) {
+/// Plays the chosen animation, unless one is on screen already. Returns false,
+/// doing nothing, if the page isn't loaded.
+pub fn play(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    if !state.overlay_ready.load(Ordering::Acquire) {
-        log::warn!("overlay not loaded yet; skipping reminder");
-        return;
-    }
     // New generation before show(), under the same lock as finish_run(): a
     // late overlay_done or watchdog from an older run then fails its
     // generation check and can't hide this run. Taken only after the busy
     // swap succeeded, so a request that finds the overlay busy never
     // invalidates the run that is really playing.
-    let generation = {
+    let (channel, generation) = {
         let _guard = state.overlay_lock.lock().unwrap();
+        let channel = match &*state.overlay_page.lock().unwrap() {
+            Page::Ready(channel) => channel.clone(),
+            _ => return false,
+        };
         if state.overlay_busy.swap(true, Ordering::AcqRel) {
-            return; // already on screen
+            return true; // already on screen
         }
-        state.overlay_generation.fetch_add(1, Ordering::AcqRel) + 1
+        (channel, state.overlay_generation.fetch_add(1, Ordering::AcqRel) + 1)
     };
     let Some(win) = app.get_webview_window(LABEL) else {
+        // Destroyed by something else: load() makes a new one.
+        *state.overlay_page.lock().unwrap() = Page::Unloaded;
         state.overlay_busy.store(false, Ordering::Release);
-        return;
+        return false;
     };
     if let Err(e) = show(&win) {
         log::error!("could not show overlay: {e}");
         // show() may have mapped the window before failing (e.g. click-through):
         // hide it, so a window that takes clicks never stays on screen.
         finish(app);
-        return;
+        return true;
     }
 
     let (animation, options) = {
@@ -172,10 +260,10 @@ pub fn play(app: &AppHandle) {
     log::debug!("overlay shown, playing {animation}");
     let watchdog = watchdog_for(&options);
     let payload = json!({ "animation": animation, "options": options, "generation": generation });
-    if let Err(e) = app.emit_to(LABEL, "blink://play", payload) {
+    if let Err(e) = channel.send(payload) {
         log::error!("could not start animation: {e}");
         finish(app);
-        return;
+        return true;
     }
 
     let app = app.clone();
@@ -184,8 +272,11 @@ pub fn play(app: &AppHandle) {
         let busy = app.state::<AppState>().overlay_busy.load(Ordering::Acquire);
         if busy && finish_run(&app, Some(generation)) {
             log::warn!("animation did not finish in time; hid the overlay");
+            // The page may be stuck: the next reminder gets a fresh one.
+            unload(&app);
         }
     });
+    true
 }
 
 fn show(win: &WebviewWindow) -> tauri::Result<()> {
@@ -216,6 +307,7 @@ fn finish(app: &AppHandle) {
         log::error!("could not hide overlay: {e}");
     }
     app.state::<AppState>().overlay_busy.store(false, Ordering::Release);
+    control::send(app, Command::OverlayIdle);
 }
 
 #[cfg(test)]

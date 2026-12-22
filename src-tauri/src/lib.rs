@@ -33,7 +33,9 @@ pub struct AppState {
     pub save_error: Mutex<Option<String>>,
     /// Counts the state snapshots sent to the settings window.
     pub revision: AtomicU64,
-    pub overlay_ready: AtomicBool,
+    /// Whether the overlay page is loaded. Never locked while calling into a
+    /// window, because the main thread locks it too.
+    pub overlay_page: Mutex<overlay::Page>,
     pub overlay_busy: AtomicBool,
     pub overlay_generation: AtomicU64,
     /// Held while a run starts (busy + new generation) and while a run is
@@ -91,13 +93,15 @@ pub fn run() {
                 idle_supported,
                 save_error: Mutex::new(None),
                 revision: AtomicU64::new(0),
-                overlay_ready: AtomicBool::new(false),
+                overlay_page: Mutex::new(overlay::Page::Unloaded),
                 overlay_busy: AtomicBool::new(false),
                 overlay_generation: AtomicU64::new(0),
                 overlay_lock: Mutex::new(()),
             });
 
-            overlay::create(app.handle())?;
+            // Right away, although no reminder is due: the tray needs its list
+            // of animations.
+            overlay::load(app.handle())?;
             tray::create(app.handle())?;
             scheduler::spawn(app.handle().clone(), rx);
             Ok(())

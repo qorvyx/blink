@@ -34,11 +34,13 @@ struct TrayItems {
     pause: CheckMenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
     intervals: Vec<(u64, CheckMenuItem<Wry>)>,
-    /// Filled when the overlay page reports its animations.
-    animation_menu: Submenu<Wry>,
-    animations: Mutex<Vec<(String, CheckMenuItem<Wry>)>>,
-    /// Group submenus inside the Animation menu (e.g. "Eye icons").
-    animation_groups: Mutex<Vec<Submenu<Wry>>>,
+    /// "Remind every": the menus that come and go are inserted before it.
+    every: Submenu<Wry>,
+    /// Added once the overlay page has reported its animations. Never put an
+    /// empty submenu in the menu to fill it later: KDE looks only once, when
+    /// it first sees an item, whether that item opens a submenu.
+    animation_menu: Mutex<Option<Submenu<Wry>>>,
+    animations: Mutex<AnimationItems>,
     /// The tray's menu, so per-animation submenus can be inserted/removed.
     menu: Menu<Wry>,
     /// The current animation's own menus (Size, Eyes, ...), rebuilt when it changes.
@@ -73,7 +75,6 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let interval_refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> =
         intervals.iter().map(|(_, i)| i as &dyn tauri::menu::IsMenuItem<Wry>).collect();
     let every = Submenu::with_items(app, "Remind every", true, &interval_refs)?;
-    let animation_menu = Submenu::new(app, "Animation", true)?;
 
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, control::autostart_on(app), None::<&str>)?;
     let edit = MenuItem::with_id(app, "edit_settings", "Edit settings file", true, None::<&str>)?;
@@ -86,7 +87,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         &[
             &open_settings, &sep()?,
             &blink_now, &skip, &pause, &snooze, &sep()?,
-            &animation_menu, &every, &sep()?,
+            &every, &sep()?,
             &autostart, &edit, &reload, &sep()?,
             &quit,
         ],
@@ -96,9 +97,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         pause,
         autostart,
         intervals,
-        animation_menu,
+        every,
+        animation_menu: Mutex::new(None),
         animations: Mutex::new(Vec::new()),
-        animation_groups: Mutex::new(Vec::new()),
         menu: menu.clone(),
         option_menus: Mutex::new(Vec::new()),
     });
@@ -113,55 +114,60 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// (Re)builds the Animation submenu from the overlay page's list.
+/// Builds the Animation menu from the overlay page's list, replacing the old one.
 pub fn set_animations(app: &AppHandle, list: &[AnimationInfo]) {
     let items = app.state::<TrayItems>();
     let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
-    let mut entries = items.animations.lock().unwrap();
-    let mut groups = items.animation_groups.lock().unwrap();
-    for (_, item) in entries.drain(..) {
-        let _ = items.animation_menu.remove(&item);
+    if let Some(old) = items.animation_menu.lock().unwrap().take() {
+        let _ = items.menu.remove(&old);
     }
-    for group in groups.drain(..) {
-        let _ = items.animation_menu.remove(&group);
-    }
-    let mut group_menus: Vec<(String, Submenu<Wry>)> = Vec::new();
-    for a in list {
-        let item = match CheckMenuItem::with_id(app, format!("{ANIM_PREFIX}{}", a.id), &a.name, true, a.id == current, None::<&str>) {
-            Ok(item) => item,
-            Err(e) => {
-                log::warn!("could not add menu item for {}: {e}", a.id);
-                continue;
+    match animation_menu(app, list, &current) {
+        Ok((menu, entries)) => {
+            if let Err(e) = items.menu.insert(&menu, before_every(&items)) {
+                log::warn!("could not add the Animation menu: {e}");
             }
-        };
-        match &a.group {
-            None => {
-                let _ = items.animation_menu.append(&item);
-            }
-            Some(name) => {
-                let existing = group_menus.iter().find(|(n, _)| n == name).map(|(_, m)| m.clone());
-                let submenu = match existing {
-                    Some(m) => m,
-                    None => match Submenu::new(app, name, true) {
-                        Ok(m) => {
-                            let _ = items.animation_menu.append(&m);
-                            group_menus.push((name.clone(), m.clone()));
-                            m
-                        }
-                        Err(e) => {
-                            log::warn!("could not add group {name}: {e}");
-                            continue;
-                        }
-                    },
-                };
-                let _ = submenu.append(&item);
-            }
+            *items.animations.lock().unwrap() = entries;
+            *items.animation_menu.lock().unwrap() = Some(menu);
         }
-        entries.push((a.id.clone(), item));
+        Err(e) => log::warn!("could not build the Animation menu: {e}"),
     }
-    groups.extend(group_menus.into_iter().map(|(_, m)| m));
-    drop(entries);
     rebuild_option_menus(app, &items);
+}
+
+type AnimationItems = Vec<(String, CheckMenuItem<Wry>)>;
+
+/// The filled Animation menu, with a submenu per group (e.g. "Eye icons") where its first animation is.
+fn animation_menu(app: &AppHandle, list: &[AnimationInfo], current: &str) -> tauri::Result<(Submenu<Wry>, AnimationItems)> {
+    let item = |a: &AnimationInfo| {
+        CheckMenuItem::with_id(app, format!("{ANIM_PREFIX}{}", a.id), &a.name, true, a.id == current, None::<&str>)
+    };
+    let menu = Submenu::new(app, "Animation", true)?;
+    let mut entries = Vec::new();
+    for (i, a) in list.iter().enumerate() {
+        let Some(group) = &a.group else {
+            let entry = item(a)?;
+            menu.append(&entry)?;
+            entries.push((a.id.clone(), entry));
+            continue;
+        };
+        if list[..i].iter().any(|b| b.group.as_ref() == Some(group)) {
+            continue; // added with the first of its group
+        }
+        let submenu = Submenu::new(app, group, true)?;
+        for b in list[i..].iter().filter(|b| b.group.as_ref() == Some(group)) {
+            let entry = item(b)?;
+            submenu.append(&entry)?;
+            entries.push((b.id.clone(), entry));
+        }
+        menu.append(&submenu)?;
+    }
+    Ok((menu, entries))
+}
+
+/// Where to insert a menu so it comes right before "Remind every".
+fn before_every(items: &TrayItems) -> usize {
+    let top_level = items.menu.items().unwrap_or_default();
+    top_level.iter().position(|i| i.id() == items.every.id()).unwrap_or(0)
 }
 
 /// Rebuilds the current animation's own menus (Size, Eyes, ...) and ticks
@@ -178,12 +184,9 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
         let _ = items.menu.remove(&old.submenu);
     }
     let settings = state.settings.lock().unwrap().clone();
-    // They go right after the Animation menu.
-    let top_level = items.menu.items().unwrap_or_default();
-    let first = top_level.iter().position(|i| i.id() == items.animation_menu.id()).map_or(0, |i| i + 1);
     for m in menus {
-        // Ids and position use the index this menu will have in `ui`, so they
-        // stay aligned when an earlier menu failed to build.
+        // Ids use the index this menu will have in `ui`, so they stay aligned
+        // when an earlier menu failed to build.
         let mi = ui.len();
         let Ok(submenu) = Submenu::new(app, &m.title, true) else { continue };
         let mut entries = Vec::new();
@@ -197,7 +200,7 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
                 Err(e) => log::warn!("could not add menu item {}: {e}", preset.name),
             }
         }
-        if let Err(e) = items.menu.insert(&submenu, first + mi) {
+        if let Err(e) = items.menu.insert(&submenu, before_every(items)) {
             log::warn!("could not add {} menu: {e}", m.title);
             continue;
         }

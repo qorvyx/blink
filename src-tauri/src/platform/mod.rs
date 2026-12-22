@@ -5,6 +5,7 @@
 //! |---------------------|------------------------------------------|-------------------------------|
 //! | prepare_env         | Wayland: run the overlay through XWayland | nothing                      |
 //! | configure_overlay   | GTK: never accept focus                   | topmost / NSPanel level      |
+//! | unload_page         | end WebKit's web process                  | nothing yet (CAN_UNLOAD_PAGE) |
 //! | spawn_idle_monitor  | Wayland ext-idle-notify-v1                | GetLastInputInfo / IOKit HID |
 //! | set_idle_timeout    | recreate the idle notification            | same as above                |
 //! | screen_locked       | logind LockedHint over D-Bus              | WTS session / CGSession      |
@@ -27,9 +28,20 @@ pub fn prepare_env() {
     imp::prepare_env();
 }
 
-/// Extra OS-specific settings for the overlay window, applied once at startup.
-pub fn configure_overlay(win: &WebviewWindow) {
-    imp::configure_overlay(win);
+/// Extra OS-specific settings for the overlay window, applied when it's created.
+/// `on_crash` runs on the main thread when the page's process ends unasked, on
+/// platforms that can tell.
+pub fn configure_overlay(win: &WebviewWindow, on_crash: impl Fn() + Send + 'static) {
+    imp::configure_overlay(win, on_crash);
+}
+
+/// Whether `unload_page` works here. If not, the page stays loaded.
+pub const CAN_UNLOAD_PAGE: bool = imp::CAN_UNLOAD_PAGE;
+
+/// Frees the page's memory but keeps its (hidden) window; reloading the window
+/// brings the page back.
+pub fn unload_page(win: &WebviewWindow) {
+    imp::unload_page(win);
 }
 
 /// Keeps `idle` true while there has been no keyboard/mouse input for
