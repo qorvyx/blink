@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Blink</title>
+  <!-- app-icon.svg, blinking. Where CSS can't move paths, it stays still. -->
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .lid { animation: lid 5s infinite ease-in-out }
+      .line { animation: line 5s infinite ease-in-out }
+      .left { animation: left 5s infinite ease-in-out }
+      .right { animation: right 5s infinite ease-in-out }
+    }
+    @keyframes lid { 0%, 78%, 92%, 100% { d: path("M0 0H512V240L416 258Q256 296 96 258L0 240Z") } 84%, 86% { d: path("M0 0H512V240L412 300Q256 540 100 300L0 240Z") } }
+    @keyframes line { 0%, 78%, 92%, 100% { d: path("M96 258Q256 296 416 258") } 84%, 86% { d: path("M100 300Q256 540 412 300") } }
+    @keyframes left { 0%, 78%, 92%, 100% { d: path("M110 262L66 290") } 84%, 86% { d: path("M122 330L78 366") } }
+    @keyframes right { 0%, 78%, 92%, 100% { d: path("M402 262L446 290") } 84%, 86% { d: path("M390 330L434 366") } }
+  </style>
+  <clipPath id="eye"><circle cx="256" cy="256" r="164"/></clipPath>
+  <rect width="512" height="512" rx="116" fill="#7a5ca3"/>
+  <g clip-path="url(#eye)">
+    <rect width="512" height="512" fill="#fff"/>
+    <circle cx="256" cy="282" r="86" fill="#2a1f33"/>
+    <circle cx="292" cy="320" r="21" fill="#fff"/>
+    <path class="lid" d="M0 0H512V240L416 258Q256 296 96 258L0 240Z" fill="#d9c5f4"/>
+  </g>
+  <g fill="none" stroke="#2a1f33" stroke-width="28" stroke-linecap="round">
+    <path class="line" d="M96 258Q256 296 416 258"/>
+    <path class="left" d="M110 262L66 290"/>
+    <path class="right" d="M402 262L446 290"/>
+  </g>
+</svg>

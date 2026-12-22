@@ -22,7 +22,7 @@ check() {
       setup='zypper -n --no-gpg-checks install --allow-unsigned-rpm /out/*.rpm xorg-x11-server-Xvfb xvfb-run xauth dbus-1-daemon && run=blink' ;;
     arch)
       image=docker.io/library/archlinux
-      setup='pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth dbus gtk3 fuse2 && cp /out/*.AppImage /tmp/blink && run=/tmp/blink && export APPIMAGE_EXTRACT_AND_RUN=1' ;;
+      setup='pacman -Syu --noconfirm xorg-server-xvfb xorg-xauth dbus gtk3 fuse2 && install -m 755 /out/*.AppImage /tmp/blink && run=/tmp/blink && export APPIMAGE_EXTRACT_AND_RUN=1' ;;
     *) echo "unknown system $system"; return 1 ;;
   esac
   # Generous: some mirrors are slow, and only the download takes long.
