@@ -42,7 +42,17 @@ pub fn prepare_env() {
     }
 }
 
+/// Whether GDK draws through X11, set with the overlay window (GDK may only be
+/// asked on the main thread). Wayland itself lets no window choose its place.
+static ON_X11: AtomicBool = AtomicBool::new(false);
+
+pub fn can_span_monitors() -> bool {
+    ON_X11.load(Ordering::Relaxed)
+}
+
 pub fn configure_overlay(win: &WebviewWindow, on_crash: impl Fn() + Send + 'static) {
+    let x11 = gtk::gdk::Display::default().is_some_and(|d| d.type_().name() == "GdkX11Display");
+    ON_X11.store(x11, Ordering::Relaxed);
     match win.gtk_window() {
         Ok(gtk_win) => {
             gtk_win.set_accept_focus(false);
@@ -50,6 +60,9 @@ pub fn configure_overlay(win: &WebviewWindow, on_crash: impl Fn() + Send + 'stat
             gtk_win.set_skip_pager_hint(true);
             gtk_win.set_skip_taskbar_hint(true);
             gtk_win.set_keep_above(true);
+            // Window managers fit a normal window to one monitor when it opens.
+            // This type may cover all of them; it still stays below full-screen apps.
+            gtk_win.set_type_hint(gtk::gdk::WindowTypeHint::Notification);
         }
         Err(e) => log::warn!("could not configure overlay window: {e}"),
     }

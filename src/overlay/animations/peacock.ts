@@ -186,7 +186,7 @@ export const peacock: BlinkAnimation<PeacockOptions> = {
       svg("g", { transform: `translate(${CX} ${ROOT_Y})` }, glints.map((g) => g.el)),
     ]);
     art.style.width = fitWidth(clamp(o.size, 80, 1400), W / H);
-    pinBottom(art, o.side, "2vw");
+    pinBottom(art, o.side, "2cqw");
     s.add(art);
 
     // --- Timeline (ms at speed 1). ----------------------------------------------

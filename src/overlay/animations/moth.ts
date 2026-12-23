@@ -264,8 +264,8 @@ export const moth: BlinkAnimation<MothOptions> = {
     // --- Flight: a swooping curve in, another one out, sampled so the body can
     // bob with every wing beat.
     const W = stage.clientWidth || window.innerWidth, H = stage.clientHeight || window.innerHeight;
-    const at = box.getBoundingClientRect();
-    const mid = { x: at.left + at.width / 2, y: at.top + at.height / 2 };
+    const at = box.getBoundingClientRect(), screen = stage.getBoundingClientRect();
+    const mid = { x: at.left - screen.left + at.width / 2, y: at.top - screen.top + at.height / 2 };
     const from = mid.x > W * 0.6 ? 1 : -1; // comes in over the nearer side edge
     const off = size * 0.45;
     const entry = { x: from < 0 ? -off - mid.x : W + off - mid.x, y: (mid.y > H * 0.6 ? -0.3 : 0.25) * H };

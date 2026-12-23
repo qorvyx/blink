@@ -28,14 +28,21 @@ const INTERVALS: &[(u64, &str)] = &[
     (30, "30 seconds"),
     (60, "1 minute"),
     (120, "2 minutes"),
+    (300, "5 minutes"),
+    (600, "10 minutes"),
+    (1200, "20 minutes"),
+    (1800, "30 minutes"),
+    (3600, "1 hour"),
 ];
 
 struct TrayItems {
     pause: CheckMenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
-    intervals: Vec<(u64, CheckMenuItem<Wry>)>,
-    /// "Remind every": the menus that come and go are inserted before it.
-    every: Submenu<Wry>,
+    /// "Remind every: 1 minute", with the interval its title shows. Replaced
+    /// when that changes: on Linux, a new title of a submenu never gets to the tray.
+    every: Mutex<(u64, Submenu<Wry>)>,
+    /// The menus that come and go are inserted before this separator.
+    look_end: PredefinedMenuItem<Wry>,
     /// Added once the overlay page has reported its animations. Never put an
     /// empty submenu in the menu to fill it later: KDE looks only once, when
     /// it first sees an item, whether that item opens a submenu.
@@ -65,29 +72,22 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = CheckMenuItem::with_id(app, "pause", "Pause reminders", true, false, None::<&str>)?;
     let snooze = MenuItem::with_id(app, "snooze", "Pause for 30 minutes", true, None::<&str>)?;
 
-    let intervals: Vec<(u64, CheckMenuItem<Wry>)> = INTERVALS
-        .iter()
-        .map(|(secs, label)| {
-            CheckMenuItem::with_id(app, format!("every_{secs}"), *label, true, *secs == current, None::<&str>)
-                .map(|item| (*secs, item))
-        })
-        .collect::<tauri::Result<_>>()?;
-    let interval_refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> =
-        intervals.iter().map(|(_, i)| i as &dyn tauri::menu::IsMenuItem<Wry>).collect();
-    let every = Submenu::with_items(app, "Remind every", true, &interval_refs)?;
+    let every = every_menu(app, current)?;
 
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, control::autostart_on(app), None::<&str>)?;
     let edit = MenuItem::with_id(app, "edit_settings", "Edit settings file", true, None::<&str>)?;
     let reload = MenuItem::with_id(app, "reload_settings", "Reload settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Blink", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
+    let look_end = sep()?;
 
     let menu = Menu::with_items(
         app,
         &[
             &open_settings, &sep()?,
-            &blink_now, &skip, &pause, &snooze, &sep()?,
-            &every, &sep()?,
+            &every, &blink_now, &skip, &pause, &snooze, &sep()?,
+            // The animation's menus go here.
+            &look_end,
             &autostart, &edit, &reload, &sep()?,
             &quit,
         ],
@@ -96,8 +96,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayItems {
         pause,
         autostart,
-        intervals,
-        every,
+        every: Mutex::new((current, every)),
+        look_end,
         animation_menu: Mutex::new(None),
         animations: Mutex::new(Vec::new()),
         menu: menu.clone(),
@@ -114,6 +114,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// "Remind every: 1 minute", with the common intervals; none is ticked for another one.
+fn every_menu(app: &AppHandle, secs: u64) -> tauri::Result<Submenu<Wry>> {
+    let menu = Submenu::new(app, format!("Remind every: {}", duration(secs)), true)?;
+    for (s, label) in INTERVALS {
+        menu.append(&CheckMenuItem::with_id(app, format!("every_{s}"), *label, true, *s == secs, None::<&str>)?)?;
+    }
+    Ok(menu)
+}
+
 /// Builds the Animation menu from the overlay page's list, replacing the old one.
 pub fn set_animations(app: &AppHandle, list: &[AnimationInfo]) {
     let items = app.state::<TrayItems>();
@@ -123,7 +132,7 @@ pub fn set_animations(app: &AppHandle, list: &[AnimationInfo]) {
     }
     match animation_menu(app, list, &current) {
         Ok((menu, entries)) => {
-            if let Err(e) = items.menu.insert(&menu, before_every(&items)) {
+            if let Err(e) = items.menu.insert(&menu, end_of_look(&items)) {
                 log::warn!("could not add the Animation menu: {e}");
             }
             *items.animations.lock().unwrap() = entries;
@@ -164,10 +173,10 @@ fn animation_menu(app: &AppHandle, list: &[AnimationInfo], current: &str) -> tau
     Ok((menu, entries))
 }
 
-/// Where to insert a menu so it comes right before "Remind every".
-fn before_every(items: &TrayItems) -> usize {
+/// Where to insert a menu so it comes last in the part about the animation.
+fn end_of_look(items: &TrayItems) -> usize {
     let top_level = items.menu.items().unwrap_or_default();
-    top_level.iter().position(|i| i.id() == items.every.id()).unwrap_or(0)
+    top_level.iter().position(|i| i.id() == items.look_end.id()).unwrap_or(0)
 }
 
 /// Rebuilds the current animation's own menus (Size, Eyes, ...) and ticks
@@ -200,7 +209,7 @@ fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
                 Err(e) => log::warn!("could not add menu item {}: {e}", preset.name),
             }
         }
-        if let Err(e) = items.menu.insert(&submenu, before_every(items)) {
+        if let Err(e) = items.menu.insert(&submenu, end_of_look(items)) {
             log::warn!("could not add {} menu: {e}", m.title);
             continue;
         }
@@ -241,12 +250,20 @@ pub fn show_animation(app: &AppHandle) {
     rebuild_option_menus(app, &items);
 }
 
-fn tooltip(interval: u64) -> String {
-    match (interval / 60, interval % 60) {
-        (0, secs) => format!("Blink: reminding every {secs} s"),
-        (mins, 0) => format!("Blink: reminding every {mins} min"),
-        (mins, secs) => format!("Blink: reminding every {mins} min {secs} s"),
+/// "1 minute", "45 seconds"; short for the ones only reachable by hand: "2 min 30 s".
+fn duration(secs: u64) -> String {
+    if let Some((_, label)) = INTERVALS.iter().find(|(s, _)| *s == secs) {
+        return (*label).into();
     }
+    match (secs / 60, secs % 60) {
+        (0, secs) => format!("{secs} seconds"),
+        (mins, 0) => format!("{mins} minutes"),
+        (mins, secs) => format!("{mins} min {secs} s"),
+    }
+}
+
+fn tooltip(secs: u64) -> String {
+    format!("Blink: reminding every {}", duration(secs))
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
@@ -292,15 +309,35 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     }
 }
 
-/// Ticks the matching interval (none for a custom one) and updates the tooltip.
+/// Shows the interval in the menu and the tooltip.
 pub fn show_interval(app: &AppHandle) {
     let secs = app.state::<AppState>().settings.lock().unwrap().interval_secs;
-    for (s, item) in &app.state::<TrayItems>().intervals {
-        let _ = item.set_checked(*s == secs);
+    let items = app.state::<TrayItems>();
+    if let Err(e) = replace_every(app, &items, secs) {
+        log::warn!("could not update the Remind every menu: {e}");
     }
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(tooltip(secs)));
     }
+}
+
+fn replace_every(app: &AppHandle, items: &TrayItems, secs: u64) -> tauri::Result<()> {
+    let mut every = items.every.lock().unwrap();
+    // Choosing the interval that is set already unticks its item: tick it again.
+    if every.0 == secs {
+        for item in every.1.items()? {
+            if let Some(item) = item.as_check_menuitem() {
+                item.set_checked(*item.id() == format!("every_{secs}"))?;
+            }
+        }
+        return Ok(());
+    }
+    let new = every_menu(app, secs)?;
+    let place = items.menu.items()?.iter().position(|i| i.id() == every.1.id()).unwrap_or(0);
+    items.menu.insert(&new, place)?;
+    items.menu.remove(&every.1)?;
+    *every = (secs, new);
+    Ok(())
 }
 
 pub fn show_paused(app: &AppHandle) {

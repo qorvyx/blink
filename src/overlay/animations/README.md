@@ -94,6 +94,8 @@ Rules that keep it smooth and safe:
 - **Animate only `transform` and `opacity`.** The GPU does that work and the CPU stays idle.
   `filter` and `box-shadow` are fine as fixed styles, but don't animate them.
 - **Use `t()` for every duration** (and `s.beats()` for blinks), so the `speed` option works.
+- **The stage is one monitor**, and several can play at once in the same page. For sizes relative to the screen
+  use `cqw` and `cqh` or `stage.clientWidth`, never `vw`, `vh` or `window.innerWidth`.
 - **Put everything on the stage with `s.add()`** and end with `await s.run(total)`. The stage must
   be empty when `play` returns, and `Scene` guarantees that once `run()` has started, even if something throws.
 - **Honour `reducedMotion`:** replace movement with short fades.

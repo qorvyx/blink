@@ -29,7 +29,7 @@ prepares a draft release ([`release.yml`](../.github/workflows/release.yml)); pu
 ## Change the logo
 
 Edit `app-icon.svg`, then run `pnpm tauri icon app-icon.svg` and delete the `android` and `ios` folders it makes in
-`src-tauri/icons/`. `docs/images/logo.svg` is the same drawing, blinking.
+`src-tauri/icons/`. `docs/images/logo.svg` is the same drawing, blinking, and so is the eye in `banner.svg`.
 
 ## Tune or add animations
 
@@ -56,6 +56,31 @@ This needs Playwright with Chromium, which isn't a dependency of the project: se
 animation without a picture shows only its name. The settings page itself needs the running app for
 its data, so work on it with `pnpm tauri dev`.
 
+## Animations
+
+| animation | what you see |
+|---|---|
+| Cat slow blink (`cat`, default) | a tuxedo cat rises with a bounce, notices you (pupils widen, ear twitch), squints, slowly blinks with a head tilt, and sinks away; tail swishes throughout |
+| Sleepy owl (`owl`) | a snowy owl nods off, startles awake with a ruffle of feathers, then blinks slowly and tilts its head |
+| Moth wings (`moth`) | a moth flutters in and shows two eyespots; folding its wings is the blink |
+| Pond frog (`frog`) | the bottom edge turns to water, a frog surfaces, a dragonfly lands between its eyes and a big blink sends it off |
+| Dragon eye (`dragon-eye`) | a scaled eye unfolds; a clear inner lid sweeps across, then the heavy outer lids shut |
+| Eclipse (`eclipse`) | a sun for an iris; the moon slides down as the lid and the corona flares |
+| Blinking flower (`flower`) | a flower grows from the bottom edge; its petals fold shut over an eye and burst open |
+| Peacock (`peacock`) | a peacock snaps its tail open; the eyes on the feathers blink in a wave, then all together |
+| Curious snail (`snail`) | a snail glides in and peers with its eyes on stalks; they pull in and spring back out on the blink |
+| Shy octopus (`octopus`) | arms curl over the bottom edge, a big-eyed head rises, blushes, blinks slowly and slips away |
+| Chameleon (`chameleon`) | rides in on a branch, its eye finds you, a color wave passes, the round lid closes; then it catches a fly |
+| Pearl shell (`shell`) | a shell opens like eyelids around a pearl that looks around, then claps shut |
+| House at night (`night-house`) | a crooked house pops up; its lit windows are the eyes, blinds and lights go down for the blink |
+| Peekaboo (`peek`) | fingers grip the bottom edge, a face pops up with stretch and squash, raises its brows, looks around, blinks and ducks |
+| Eyes in the dark (`dark-eyes`) | the screen dims, two glowing eyes wake up, dart left and right, blink a hair out of sync, and close again (boldest); Number of eyes menu: one or two |
+| Old TV (`tv`) | a flicker, the screen squeezes to a flaring line and a pulsing dot, then powers back on with a small bounce |
+| Soft eyelids (`eyelids`) | curved lids with lashes droop, lift, then blink shut from the screen edges and settle open |
+| Eye icons (submenu) | cartoon, line, cute, pixel and dot eyes, one or two (Number of eyes menu): pop in, look left and right, blink with squash and stretch, wind up and leave. Dot eyes (`dots`) ripple in from the centre, zip shut and scatter |
+
+With reduced motion turned on in the system, every animation falls back to fades.
+
 ## Architecture
 
 ```
@@ -64,8 +89,8 @@ src-tauri/src/
   scheduler.rs     one async task, sleeps to the next deadline; tray commands wake it.
                    Also decides when the overlay page is loaded and unloaded.
                    Detects resume from sleep and restarts the countdown (no burst).
-  overlay.rs       one hidden, transparent, click-through, non-focusable window,
-                   created once; show → play request → page reports done → hide.
+  overlay.rs       one hidden, transparent, click-through, non-focusable window
+                   over all monitors, created once; show → play request → page reports done → hide.
                    Its page is loaded for a reminder (about 0.3 s, still hidden) and
                    unloaded 5 s after it, to save memory; it stays loaded if the
                    next reminder is less than 15 s away.
@@ -118,6 +143,5 @@ Each window may only call its own commands: `src-tauri/build.rs` lists them all,
    the authoring tool. Tried without effect: WebKit's minimal cache model, turning off unused
    features, `malloc_trim`. Turning off hardware acceleration draws nothing here.
 2. Native Wayland overlay via layer-shell (KDE, Sway, Hyprland); keep XWayland for GNOME.
-3. One overlay per monitor.
-4. Windows and macOS platform modules, with installers; signed packages and updates; Flatpak.
-5. Optional smart mode: local webcam blink detection.
+3. Windows and macOS platform modules (macOS needs one window per monitor), with installers; signed packages and updates; Flatpak.
+4. Optional smart mode: local webcam blink detection.

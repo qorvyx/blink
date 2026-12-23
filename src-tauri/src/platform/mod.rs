@@ -5,6 +5,7 @@
 //! |---------------------|------------------------------------------|-------------------------------|
 //! | prepare_env         | Wayland: run the overlay through XWayland | nothing                      |
 //! | configure_overlay   | GTK: never accept focus                   | topmost / NSPanel level      |
+//! | can_span_monitors   | on X11 and XWayland                       | Windows: yes; macOS: one window per monitor |
 //! | unload_page         | end WebKit's web process                  | nothing yet (CAN_UNLOAD_PAGE) |
 //! | spawn_idle_monitor  | Wayland ext-idle-notify-v1                | GetLastInputInfo / IOKit HID |
 //! | set_idle_timeout    | recreate the idle notification            | same as above                |
@@ -33,6 +34,12 @@ pub fn prepare_env() {
 /// platforms that can tell.
 pub fn configure_overlay(win: &WebviewWindow, on_crash: impl Fn() + Send + 'static) {
     imp::configure_overlay(win, on_crash);
+}
+
+/// Whether one window can be put over all monitors here. If not, the overlay
+/// covers only the main one.
+pub fn can_span_monitors() -> bool {
+    imp::can_span_monitors()
 }
 
 /// Whether `unload_page` works here. If not, the page stays loaded.

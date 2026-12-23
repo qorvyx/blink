@@ -1,12 +1,13 @@
-//! The on-screen animation. One transparent, click-through, never-focused
-//! window is created at startup and kept hidden (unmapped) between reminders.
-//! Its page costs more memory than all the rest of Blink, so the page is loaded
-//! only around a reminder: the scheduler decides when (`load`, `unload`).
+//! The on-screen animation, on every monitor at once. One transparent,
+//! click-through, never-focused window over all of them is created at startup
+//! and kept hidden (unmapped) between reminders. Its page costs more memory than
+//! all the rest of Blink, so the page is loaded only around a reminder: the
+//! scheduler decides when (`load`, `unload`).
 
 use crate::{AppState, control, platform, scheduler::Command, settings::Settings};
 use serde_json::{Value, json};
 use std::{sync::atomic::Ordering, time::Duration};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, ipc::Channel};
+use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, ipc::Channel};
 
 pub const LABEL: &str = "overlay";
 /// Hide the overlay even if the page never reports back (e.g. it crashed).
@@ -245,21 +246,24 @@ pub fn play(app: &AppHandle) -> bool {
         state.overlay_busy.store(false, Ordering::Release);
         return false;
     };
-    if let Err(e) = show(&win) {
-        log::error!("could not show overlay: {e}");
-        // show() may have mapped the window before failing (e.g. click-through):
-        // hide it, so a window that takes clicks never stays on screen.
-        finish(app);
-        return true;
-    }
+    let screens = match show(&win) {
+        Ok(screens) => screens,
+        Err(e) => {
+            log::error!("could not show overlay: {e}");
+            // show() may have mapped the window before failing (e.g. click-through):
+            // hide it, so a window that takes clicks never stays on screen.
+            finish(app);
+            return true;
+        }
+    };
 
     let (animation, options) = {
         let s = state.settings.lock().unwrap();
         (s.animation.clone(), s.current_options())
     };
-    log::debug!("overlay shown, playing {animation}");
+    log::debug!("overlay shown on {} monitor(s), playing {animation}", screens.len());
     let watchdog = watchdog_for(&options);
-    let payload = json!({ "animation": animation, "options": options, "generation": generation });
+    let payload = json!({ "animation": animation, "options": options, "generation": generation, "screens": screens });
     if let Err(e) = channel.send(payload) {
         log::error!("could not start animation: {e}");
         finish(app);
@@ -279,25 +283,88 @@ pub fn play(app: &AppHandle) -> bool {
     true
 }
 
-fn show(win: &WebviewWindow) -> tauri::Result<()> {
-    // Cover the primary monitor. (Per-monitor overlays come later, after
-    // measuring what each extra webview costs.) X11 may have no primary
-    // output: fall back to the window's monitor, then to any monitor.
-    let mut monitor = win.primary_monitor()?;
-    if monitor.is_none() {
-        monitor = win.current_monitor()?;
+/// A rectangle on the desktop, in physical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl Rect {
+    fn of(m: &Monitor) -> Self {
+        let (at, size) = (m.position(), m.size());
+        Rect { x: at.x, y: at.y, width: size.width as i32, height: size.height as i32 }
     }
-    if monitor.is_none() {
-        monitor = win.available_monitors()?.into_iter().next();
+
+    fn right(&self) -> i32 {
+        self.x + self.width
     }
-    if let Some(m) = monitor {
-        win.set_position(*m.position())?;
-        win.set_size(*m.size())?;
+
+    fn bottom(&self) -> i32 {
+        self.y + self.height
     }
+
+    fn contains(&self, other: &Rect) -> bool {
+        self.x <= other.x && self.y <= other.y && self.right() >= other.right() && self.bottom() >= other.bottom()
+    }
+}
+
+/// Where a monitor is inside the overlay window, in parts of the window's size,
+/// so the page needs no display scale.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Screen {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+}
+
+/// The rectangle around all monitors, and where each of them is in it. A
+/// monitor inside another one (mirrored screens) is left out: the animation
+/// would be drawn twice in the same place. None without monitors.
+fn layout(monitors: &[Rect]) -> Option<(Rect, Vec<Screen>)> {
+    let mut seen: Vec<Rect> = Vec::new();
+    for m in monitors.iter().filter(|m| m.width > 0 && m.height > 0) {
+        if !seen.iter().any(|s| s.contains(m)) {
+            seen.retain(|s| !m.contains(s));
+            seen.push(*m);
+        }
+    }
+    let x = seen.iter().map(|m| m.x).min()?;
+    let y = seen.iter().map(|m| m.y).min()?;
+    let width = seen.iter().map(Rect::right).max()? - x;
+    let height = seen.iter().map(Rect::bottom).max()? - y;
+    let part = |of: i32, all: i32| f64::from(of) / f64::from(all);
+    let screens = seen
+        .iter()
+        .map(|m| Screen { left: part(m.x - x, width), top: part(m.y - y, height), width: part(m.width, width), height: part(m.height, height) })
+        .collect();
+    Some((Rect { x, y, width, height }, screens))
+}
+
+/// Shows the window over all monitors and returns where they are in it.
+fn show(win: &WebviewWindow) -> tauri::Result<Vec<Screen>> {
+    let monitors = if platform::can_span_monitors() {
+        win.available_monitors()?
+    } else {
+        // X11 may have no primary output: then the window's monitor.
+        win.primary_monitor()?.or(win.current_monitor()?).into_iter().collect()
+    };
+    let screens = match layout(&monitors.iter().map(Rect::of).collect::<Vec<_>>()) {
+        Some((all, screens)) => {
+            win.set_position(PhysicalPosition::new(all.x, all.y))?;
+            win.set_size(PhysicalSize::new(all.width as u32, all.height as u32))?;
+            screens
+        }
+        // None known: the window as it is.
+        None => vec![Screen { left: 0.0, top: 0.0, width: 1.0, height: 1.0 }],
+    };
     win.show()?;
     // Must come after show(): Linux can only set the input shape on a mapped window.
     win.set_ignore_cursor_events(true)?;
-    Ok(())
+    Ok(screens)
 }
 
 fn finish(app: &AppHandle) {
@@ -313,6 +380,23 @@ fn finish(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_covers_every_monitor_once() {
+        let rect = |x, y, width, height| Rect { x, y, width, height };
+        let screen = |left, top, width, height| Screen { left, top, width, height };
+        assert_eq!(layout(&[]), None);
+        assert_eq!(layout(&[rect(0, 0, 1920, 1080)]), Some((rect(0, 0, 1920, 1080), vec![screen(0.0, 0.0, 1.0, 1.0)])));
+        // A smaller monitor on the left, lower than the main one.
+        assert_eq!(
+            layout(&[rect(0, 0, 3000, 2000), rect(-1000, 1000, 1000, 1000)]),
+            Some((rect(-1000, 0, 4000, 2000), vec![screen(0.25, 0.0, 0.75, 1.0), screen(0.0, 0.5, 0.25, 0.5)]))
+        );
+        // Mirrored, in either order: only the bigger one.
+        for pair in [[rect(0, 0, 100, 100), rect(0, 0, 80, 60)], [rect(0, 0, 80, 60), rect(0, 0, 100, 100)], [rect(0, 0, 100, 100); 2]] {
+            assert_eq!(layout(&pair), Some((rect(0, 0, 100, 100), vec![screen(0.0, 0.0, 1.0, 1.0)])));
+        }
+    }
 
     #[test]
     fn watchdog_scales_with_slow_speed_only() {

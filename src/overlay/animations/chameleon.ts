@@ -86,8 +86,8 @@ export const chameleon: BlinkAnimation<ChameleonOptions> = {
     ]);
     art.style.width = `${px}px`;
     art.style[left ? "left" : "right"] = middle ? `${(sw - px) / 2}px` : "0";
-    if (o.position.startsWith("top")) art.style.top = "5vh";
-    else if (o.position.startsWith("bottom")) art.style.bottom = "5vh";
+    if (o.position.startsWith("top")) art.style.top = "5cqh";
+    else if (o.position.startsWith("bottom")) art.style.bottom = "5cqh";
     else art.style.top = `${(sh - (px * H) / W) / 2}px`;
     s.add(art);
 

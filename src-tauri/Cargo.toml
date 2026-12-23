@@ -1,6 +1,6 @@
 [package]
 name = "blink"
-version = "0.2.2"
+version = "0.3.0"
 description = "Gentle on-screen reminders to blink"
 edition = "2024"
 license = "GPL-3.0-or-later"

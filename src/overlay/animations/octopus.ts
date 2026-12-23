@@ -178,7 +178,7 @@ export const octopus: BlinkAnimation<OctopusOptions> = {
       svg("g", { transform: `translate(${CX + inward * 110} 204)` }, bubbles.map((b) => b.el)),
     ]);
     art.style.width = fitWidth(clamp(o.size, 80, 1200), W / H);
-    pinBottom(art, o.side, "3vw");
+    pinBottom(art, o.side, "3cqw");
     s.add(art);
 
     const turn = (a: { dir: number; lean: number }, j: number, curl: number, extra = 0): Keyframe =>

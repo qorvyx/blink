@@ -10,9 +10,9 @@
    reads on dark screens. */
 .lid {
   position: absolute;
-  left: -10vw;
-  width: 120vw;
-  height: calc(var(--lid-depth) + 6vh);
+  left: -10cqw;
+  width: 120cqw;
+  height: calc(var(--lid-depth) + 6cqh);
   opacity: 0;
 }
 

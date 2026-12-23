@@ -72,7 +72,7 @@ export const nightHouse: BlinkAnimation<NightHouseOptions> = {
     const h = drawHouse(o);
     const art = svg("svg", { viewBox: `0 ${TOP} ${W} ${H - TOP}` }, [h.el]);
     art.style.width = fitWidth(clamp(o.size, 80, 1000), W / (H - TOP));
-    pinBottom(art, o.side, "2vw");
+    pinBottom(art, o.side, "2cqw");
     s.add(art);
 
     // Timeline (ms at speed 1).

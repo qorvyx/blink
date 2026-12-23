@@ -90,7 +90,7 @@ export const eyelids: BlinkAnimation<EyelidOptions> = {
     const t = s.t;
     const layer = s.add(div("eyelids"));
     layer.style.setProperty("--lid-color", o.color);
-    layer.style.setProperty("--lid-depth", `${clamp(o.coverage, 0.02, 0.5) * 100}vh`);
+    layer.style.setProperty("--lid-depth", `${clamp(o.coverage, 0.02, 0.5) * 100}cqh`);
     layer.style.setProperty("--lid-rim", String(clamp(o.rim, 0, 1)));
     layer.style.setProperty("--lid-rim-color", o.rimColor);
 

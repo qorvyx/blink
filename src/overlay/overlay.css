@@ -9,13 +9,16 @@ body {
   user-select: none;
 }
 
-#stage {
+/* One screen's worth of drawing. Sizes inside use cqw and cqh (1 % of this
+   box), not vw and vh: the page can span several monitors. */
+.stage {
   position: fixed;
   inset: 0;
   contain: strict;
+  container-type: size;
 }
 
 /* Drawings may reach past their own box: a halo, a branch, an overshoot. */
-#stage svg {
+.stage svg {
   overflow: visible;
 }

@@ -56,7 +56,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
-            interval_secs: 20,
+            interval_secs: 60,
             animation: "cat".into(),
             animation_options: Map::new(),
             pause_when_idle: true,

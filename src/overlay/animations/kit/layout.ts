@@ -32,7 +32,7 @@ export const SIDES: [label: string, side: Side, position: Position][] = [
 
 /** Places an absolutely positioned element at one of the screen spots above. */
 export function place(el: HTMLElement | SVGElement, position: Position) {
-  const margin = "6vh";
+  const margin = "6cqh";
   const [v, h] = position === "center" ? ["center", "center"]
     : position === "top" || position === "bottom" ? [position, "center"]
     : (position.split("-") as [string, string]);
@@ -49,10 +49,10 @@ export function place(el: HTMLElement | SVGElement, position: Position) {
  * Leaves room for the margin of `place`, also on portrait screens.
  * `ratio` is the drawing's width divided by its height.
  */
-export const fitWidth = (px: number, ratio: number) => `min(${px}px, 94vw, 100vw - 12vh, ${(94 * ratio).toFixed(1)}vh)`;
+export const fitWidth = (px: number, ratio: number) => `min(${px}px, 94cqw, 100cqw - 12cqh, ${(94 * ratio).toFixed(1)}cqh)`;
 
 /** Pins an element to the bottom edge: left, centre or right. */
-export function pinBottom(el: HTMLElement | SVGElement, side: Side, margin = "4vw") {
+export function pinBottom(el: HTMLElement | SVGElement, side: Side, margin = "4cqw") {
   el.style.position = "absolute";
   el.style.bottom = "0";
   if (side === "center") {
