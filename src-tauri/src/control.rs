@@ -10,8 +10,8 @@
 
 use crate::{
     AppState,
-    overlay::{self, AnimationInfo},
-    platform,
+    overlay::{self, AnimationInfo, Pick},
+    platform, quiet,
     scheduler::Command,
     settings::{LoadError, Settings},
     tray,
@@ -68,9 +68,25 @@ pub fn record_save(state: &AppState, result: std::io::Result<()>) {
     *state.save_error.lock().unwrap() = result.err().map(|e| e.to_string());
 }
 
+/// Chooses one animation, which ends the rotation.
 pub fn set_animation(app: &AppHandle, id: &str) {
-    change(app, |s| s.animation = id.to_string());
+    change(app, |s| {
+        s.animation = id.to_string();
+        s.rotate = false;
+    });
     tray::show_animation(app);
+    notify(app);
+}
+
+pub fn set_rotate(app: &AppHandle, on: bool) {
+    change(app, |s| s.rotate = on);
+    tray::show_animation(app);
+    notify(app);
+}
+
+pub fn set_quiet_hours(app: &AppHandle, on: bool) {
+    change(app, |s| s.quiet_hours = on);
+    tray::show_quiet_hours(app);
     notify(app);
 }
 
@@ -149,7 +165,8 @@ pub fn reload(app: &AppHandle) {
     let idle_ms = fresh.idle_after_secs * 1000;
     *state.settings.lock().unwrap() = fresh;
     tray::show_interval(app);
-    // Ticks the chosen animation and rebuilds its option menus.
+    tray::show_quiet_hours(app);
+    // Ticks the chosen animation or the rotation, and rebuilds its option menus.
     tray::set_animations(app, &animations);
     platform::set_idle_timeout(idle_ms);
     send(app, Command::Reschedule);
@@ -167,11 +184,16 @@ pub struct Snapshot {
     /// Grows with every change, so the page can drop one that arrives late.
     revision: u64,
     animation: String,
+    rotate: bool,
+    favorites: Vec<String>,
     animation_options: Map<String, Value>,
     interval_secs: u64,
     pause_when_idle: bool,
     idle_after_secs: u32,
     idle_supported: bool,
+    quiet_hours: bool,
+    quiet_from: String,
+    quiet_to: String,
     paused: bool,
     autostart: bool,
     save_error: Option<String>,
@@ -183,11 +205,16 @@ fn snapshot(app: &AppHandle) -> Snapshot {
     Snapshot {
         revision: state.revision.load(Ordering::Relaxed),
         animation: s.animation,
+        rotate: s.rotate,
+        favorites: s.favorites,
         animation_options: s.animation_options,
         interval_secs: s.interval_secs,
         pause_when_idle: s.pause_when_idle,
         idle_after_secs: s.idle_after_secs,
         idle_supported: state.idle_supported,
+        quiet_hours: s.quiet_hours,
+        quiet_from: s.quiet_from,
+        quiet_to: s.quiet_to,
         paused: state.paused.load(Ordering::Relaxed),
         autostart: autostart_on(app),
         save_error: state.save_error.lock().unwrap().clone(),
@@ -272,15 +299,37 @@ pub fn settings_get(app: AppHandle) -> Snapshot {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GeneralPatch {
     animation: Option<String>,
+    rotate: Option<bool>,
+    favorites: Option<Vec<String>>,
     interval_secs: Option<u64>,
     pause_when_idle: Option<bool>,
     idle_after_secs: Option<u32>,
+    quiet_hours: Option<bool>,
+    quiet_from: Option<String>,
+    quiet_to: Option<String>,
 }
 
 impl GeneralPatch {
+    /// Refuses animations that don't exist and times that aren't "HH:MM".
+    fn check(&self, animations: &[AnimationInfo]) -> Result<(), String> {
+        for id in self.animation.iter().chain(self.favorites.iter().flatten()) {
+            find_animation(animations, id)?;
+        }
+        if [&self.quiet_from, &self.quiet_to].into_iter().flatten().any(|t| quiet::parse(t).is_none()) {
+            return Err("That is not a time like 22:00.".into());
+        }
+        Ok(())
+    }
+
     fn apply(&self, s: &mut Settings) {
         if let Some(id) = &self.animation {
             s.animation = id.clone();
+        }
+        if let Some(on) = self.rotate {
+            s.rotate = on;
+        }
+        if let Some(ids) = &self.favorites {
+            s.favorites = ids.clone();
         }
         if let Some(secs) = self.interval_secs {
             s.interval_secs = secs;
@@ -291,22 +340,32 @@ impl GeneralPatch {
         if let Some(secs) = self.idle_after_secs {
             s.idle_after_secs = secs;
         }
+        if let Some(on) = self.quiet_hours {
+            s.quiet_hours = on;
+        }
+        if let Some(time) = &self.quiet_from {
+            s.quiet_from = time.clone();
+        }
+        if let Some(time) = &self.quiet_to {
+            s.quiet_to = time.clone();
+        }
     }
 }
 
 #[tauri::command]
 pub fn settings_update(app: AppHandle, patch: GeneralPatch) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
-    if let Some(id) = &patch.animation {
-        find_animation(&state.animations.lock().unwrap(), id)?;
-    }
+    patch.check(&state.animations.lock().unwrap())?;
     change(&app, |s| patch.apply(s));
-    if patch.animation.is_some() {
+    if patch.animation.is_some() || patch.rotate.is_some() {
         tray::show_animation(&app);
     }
     if patch.interval_secs.is_some() {
         tray::show_interval(&app);
         send(&app, Command::Reschedule);
+    }
+    if patch.quiet_hours.is_some() {
+        tray::show_quiet_hours(&app);
     }
     if patch.idle_after_secs.is_some() {
         let secs = state.settings.lock().unwrap().idle_after_secs;
@@ -351,7 +410,7 @@ pub fn settings_blink_now(app: AppHandle) -> Result<(), String> {
     if app.state::<AppState>().animations.lock().unwrap().is_empty() {
         return Err(STILL_STARTING.into());
     }
-    send(&app, Command::BlinkNow);
+    send(&app, Command::BlinkNow(Pick::Chosen));
     Ok(())
 }
 
@@ -434,6 +493,25 @@ mod tests {
         assert!(find_animation(&[], "cat").unwrap_err().contains("starting"));
         assert!(find_animation(std::slice::from_ref(&cat), "cat").is_ok());
         assert!(find_animation(&[cat], "dog").is_err());
+    }
+
+    #[test]
+    fn a_patch_with_an_unknown_favorite_or_a_bad_time_is_refused() {
+        let cat = AnimationInfo { id: "cat".into(), name: "Cat".into(), group: None, defaults: Map::new(), menus: vec![] };
+        let check = |v: Value| serde_json::from_value::<GeneralPatch>(v).unwrap().check(std::slice::from_ref(&cat));
+        assert!(check(json!({ "rotate": true, "favorites": ["cat"], "quietFrom": "21:30", "quietTo": "07:00" })).is_ok());
+        assert!(check(json!({ "favorites": [] })).is_ok());
+        assert!(check(json!({ "favorites": ["cat", "dog"] })).is_err());
+        assert!(check(json!({ "quietHours": true, "quietTo": "7:00" })).is_err());
+
+        let mut s = Settings::default();
+        serde_json::from_value::<GeneralPatch>(json!({ "rotate": true, "favorites": ["cat", "tv", "cat"], "quietHours": true, "quietTo": "07:00" }))
+            .unwrap()
+            .apply(&mut s);
+        s.sanitize();
+        assert!(s.rotate && s.quiet_hours);
+        assert_eq!(s.favorites, ["cat", "tv"]);
+        assert_eq!((s.quiet_from.as_str(), s.quiet_to.as_str()), ("22:00", "07:00"));
     }
 
     #[test]

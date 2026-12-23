@@ -8,7 +8,7 @@
 
 use crate::{
     AppState, control,
-    overlay::{AnimationInfo, Preset},
+    overlay::{AnimationInfo, Pick, Preset},
     scheduler::Command,
 };
 use std::{
@@ -27,6 +27,7 @@ const INTERVALS: &[u64] = &[10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600];
 
 struct TrayItems {
     pause: CheckMenuItem<Wry>,
+    quiet: CheckMenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
     /// "Remind every: 1 m", with the interval its title shows. Replaced
     /// when that changes: on Linux, a new title of a submenu never gets to the tray.
@@ -36,12 +37,18 @@ struct TrayItems {
     /// Added once the overlay page has reported its animations. Never put an
     /// empty submenu in the menu to fill it later: KDE looks only once, when
     /// it first sees an item, whether that item opens a submenu.
-    animation_menu: Mutex<Option<Submenu<Wry>>>,
-    animations: Mutex<AnimationItems>,
+    animation_menu: Mutex<Option<AnimationMenu>>,
     /// The tray's menu, so per-animation submenus can be inserted/removed.
     menu: Menu<Wry>,
     /// The current animation's own menus (Size, Eyes, ...), rebuilt when it changes.
     option_menus: Mutex<Vec<OptionMenuUi>>,
+}
+
+struct AnimationMenu {
+    submenu: Submenu<Wry>,
+    /// "Rotate favorites": ticked instead of any single animation.
+    rotate: CheckMenuItem<Wry>,
+    items: Vec<(String, CheckMenuItem<Wry>)>,
 }
 
 struct OptionMenuUi {
@@ -54,13 +61,15 @@ const ANIM_PREFIX: &str = "anim:";
 const OPT_PREFIX: &str = "opt:";
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    let current = app.state::<AppState>().settings.lock().unwrap().interval_secs;
+    let settings = app.state::<AppState>().settings.lock().unwrap().clone();
+    let current = settings.interval_secs;
 
     let open_settings = MenuItem::with_id(app, "open_settings", "Open settings", true, None::<&str>)?;
     let blink_now = MenuItem::with_id(app, "blink_now", "Blink now", true, None::<&str>)?;
     let skip = MenuItem::with_id(app, "skip", "Skip next reminder", true, None::<&str>)?;
     let pause = CheckMenuItem::with_id(app, "pause", "Pause reminders", true, false, None::<&str>)?;
     let snooze = MenuItem::with_id(app, "snooze", "Pause for 30 minutes", true, None::<&str>)?;
+    let quiet = CheckMenuItem::with_id(app, "quiet", "Quiet hours", true, settings.quiet_hours, None::<&str>)?;
 
     let every = every_menu(app, current)?;
 
@@ -75,7 +84,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &open_settings, &sep()?,
-            &every, &blink_now, &skip, &pause, &snooze, &sep()?,
+            &every, &blink_now, &skip, &pause, &snooze, &quiet, &sep()?,
             // The animation's menus go here.
             &look_end,
             &autostart, &edit, &reload, &sep()?,
@@ -85,11 +94,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 
     app.manage(TrayItems {
         pause,
+        quiet,
         autostart,
         every: Mutex::new((current, every)),
         look_end,
         animation_menu: Mutex::new(None),
-        animations: Mutex::new(Vec::new()),
         menu: menu.clone(),
         option_menus: Mutex::new(Vec::new()),
     });
@@ -117,16 +126,14 @@ fn every_menu(app: &AppHandle, secs: u64) -> tauri::Result<Submenu<Wry>> {
 /// Builds the Animation menu from the overlay page's list, replacing the old one.
 pub fn set_animations(app: &AppHandle, list: &[AnimationInfo]) {
     let items = app.state::<TrayItems>();
-    let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
     if let Some(old) = items.animation_menu.lock().unwrap().take() {
-        let _ = items.menu.remove(&old);
+        let _ = items.menu.remove(&old.submenu);
     }
-    match animation_menu(app, list, &current) {
-        Ok((menu, entries)) => {
-            if let Err(e) = items.menu.insert(&menu, end_of_look(&items)) {
+    match animation_menu(app, list) {
+        Ok(menu) => {
+            if let Err(e) = items.menu.insert(&menu.submenu, end_of_look(&items)) {
                 log::warn!("could not add the Animation menu: {e}");
             }
-            *items.animations.lock().unwrap() = entries;
             *items.animation_menu.lock().unwrap() = Some(menu);
         }
         Err(e) => log::warn!("could not build the Animation menu: {e}"),
@@ -134,14 +141,22 @@ pub fn set_animations(app: &AppHandle, list: &[AnimationInfo]) {
     rebuild_option_menus(app, &items);
 }
 
-type AnimationItems = Vec<(String, CheckMenuItem<Wry>)>;
+/// The animation to tick; None while rotating.
+fn single_animation(app: &AppHandle) -> Option<String> {
+    let state = app.state::<AppState>();
+    let s = state.settings.lock().unwrap();
+    (!s.rotate).then(|| s.animation.clone())
+}
 
 /// The filled Animation menu, with a submenu per group (e.g. "Eye icons") where its first animation is.
-fn animation_menu(app: &AppHandle, list: &[AnimationInfo], current: &str) -> tauri::Result<(Submenu<Wry>, AnimationItems)> {
+fn animation_menu(app: &AppHandle, list: &[AnimationInfo]) -> tauri::Result<AnimationMenu> {
+    let current = single_animation(app);
     let item = |a: &AnimationInfo| {
-        CheckMenuItem::with_id(app, format!("{ANIM_PREFIX}{}", a.id), &a.name, true, a.id == current, None::<&str>)
+        CheckMenuItem::with_id(app, format!("{ANIM_PREFIX}{}", a.id), &a.name, true, current.as_ref() == Some(&a.id), None::<&str>)
     };
     let menu = Submenu::new(app, "Animation", true)?;
+    let rotate = CheckMenuItem::with_id(app, "rotate", "Rotate favorites", true, current.is_none(), None::<&str>)?;
+    menu.append_items(&[&rotate, &PredefinedMenuItem::separator(app)?])?;
     let mut entries = Vec::new();
     for (i, a) in list.iter().enumerate() {
         let Some(group) = &a.group else {
@@ -161,7 +176,7 @@ fn animation_menu(app: &AppHandle, list: &[AnimationInfo], current: &str) -> tau
         }
         menu.append(&submenu)?;
     }
-    Ok((menu, entries))
+    Ok(AnimationMenu { submenu: menu, rotate, items: entries })
 }
 
 /// Where to insert a menu so it comes last in the part about the animation.
@@ -171,13 +186,14 @@ fn end_of_look(items: &TrayItems) -> usize {
 }
 
 /// Rebuilds the current animation's own menus (Size, Eyes, ...) and ticks
-/// the items that match the settings (none if a value was set by hand).
+/// the items that match the settings (none if a value was set by hand). While
+/// rotating there are none: they would be about an animation that isn't ticked.
 fn rebuild_option_menus(app: &AppHandle, items: &TrayItems) {
     let state = app.state::<AppState>();
     let menus = {
-        let current = state.settings.lock().unwrap().animation.clone();
+        let current = single_animation(app);
         let list = state.animations.lock().unwrap();
-        list.iter().find(|a| a.id == current).map(|a| a.menus.clone()).unwrap_or_default()
+        list.iter().find(|a| Some(&a.id) == current.as_ref()).map(|a| a.menus.clone()).unwrap_or_default()
     };
     let mut ui = items.option_menus.lock().unwrap();
     for old in ui.drain(..) {
@@ -228,15 +244,18 @@ fn apply_choice(app: &AppHandle, items: &TrayItems, menu: usize, item: usize) {
     let Some(preset) = preset else { return };
     let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
     control::set_options(app, &current, &preset.options);
-    control::send(app, Command::BlinkNow);
+    control::send(app, Command::BlinkNow(Pick::Chosen));
 }
 
-/// Ticks the chosen animation and shows its option menus.
+/// Ticks the chosen animation and shows its option menus, or ticks "Rotate favorites".
 pub fn show_animation(app: &AppHandle) {
     let items = app.state::<TrayItems>();
-    let current = app.state::<AppState>().settings.lock().unwrap().animation.clone();
-    for (id, item) in items.animations.lock().unwrap().iter() {
-        let _ = item.set_checked(*id == current);
+    let current = single_animation(app);
+    if let Some(menu) = items.animation_menu.lock().unwrap().as_ref() {
+        let _ = menu.rotate.set_checked(current.is_none());
+        for (id, item) in &menu.items {
+            let _ = item.set_checked(Some(id) == current.as_ref());
+        }
     }
     rebuild_option_menus(app, &items);
 }
@@ -255,13 +274,22 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let items = app.state::<TrayItems>();
     match event.id().as_ref() {
         "open_settings" => control::open_window(app),
-        "blink_now" => control::send(app, Command::BlinkNow),
+        "blink_now" => control::send(app, Command::BlinkNow(Pick::Next)),
         "skip" => control::send(app, Command::SkipNext),
         "pause" => {
             let paused = items.pause.is_checked().unwrap_or(false);
             control::set_paused(app, paused);
         }
         "snooze" => control::snooze(app, Duration::from_secs(30 * 60)),
+        "quiet" => {
+            let on = !app.state::<AppState>().settings.lock().unwrap().quiet_hours;
+            control::set_quiet_hours(app, on);
+        }
+        // Stays on when clicked again: choosing an animation turns it off.
+        "rotate" => {
+            control::set_rotate(app, true);
+            control::send(app, Command::BlinkNow(Pick::Next));
+        }
         "autostart" => {
             let on = !control::autostart_on(app);
             if let Err(e) = control::set_autostart(app, on) {
@@ -284,7 +312,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         }
         id if id.starts_with(ANIM_PREFIX) => {
             control::set_animation(app, &id[ANIM_PREFIX.len()..]);
-            control::send(app, Command::BlinkNow);
+            control::send(app, Command::BlinkNow(Pick::Chosen));
         }
         id => {
             if let Some(secs) = id.strip_prefix("every_").and_then(|s| s.parse::<u64>().ok()) {
@@ -328,6 +356,11 @@ fn replace_every(app: &AppHandle, items: &TrayItems, secs: u64) -> tauri::Result
 pub fn show_paused(app: &AppHandle) {
     let paused = app.state::<AppState>().paused.load(Ordering::Relaxed);
     let _ = app.state::<TrayItems>().pause.set_checked(paused);
+}
+
+pub fn show_quiet_hours(app: &AppHandle) {
+    let on = app.state::<AppState>().settings.lock().unwrap().quiet_hours;
+    let _ = app.state::<TrayItems>().quiet.set_checked(on);
 }
 
 /// Shows what is really set: a click flips the tick even if the change failed.

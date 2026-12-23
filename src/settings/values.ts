@@ -143,6 +143,19 @@ export function nearestStop(stops: number[], secs: number): number {
   return stops.reduce((best, s, i) => (distance(s) < distance(stops[best]) ? i : best), 0);
 }
 
+/** "22:10" → 1330 minutes after midnight, and back. */
+export function parseClock(text: string): number {
+  const [hours, minutes] = text.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+export function formatClock(minutes: number): string {
+  return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+/** Minutes after midnight the way the user writes a time: "22:10" or "10:10 PM". */
+export const clockLabel = (minutes: number) => CLOCK.format(new Date(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+
 /** 90 → "1 minute 30 seconds". */
 export function duration(secs: number): string {
   const part = (n: number, word: string) => (n ? [`${n} ${word}${n === 1 ? "" : "s"}`] : []);

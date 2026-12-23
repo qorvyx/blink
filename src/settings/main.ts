@@ -7,7 +7,7 @@ import { DRAG_MS, PICK_MS, buildControls, matches } from "./customize";
 import { buildPicker } from "./picker";
 import { Preview } from "./preview/host";
 import { Store } from "./store";
-import { duration, every, nearestStop, stopsFrom } from "./values";
+import { clockLabel, duration, every, formatClock, nearestStop, parseClock, stopsFrom } from "./values";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const message = $("message");
@@ -31,6 +31,16 @@ function timeSlider(label: string, stops: number[], format: (secs: number) => st
     toPosition: (secs) => nearestStop(stops, secs),
     fromPosition: (i) => stops[i],
   }, change);
+}
+
+/** A slider over the day in half hours. A time in between, typed in the file, is shown as it is. */
+function clockSlider(label: string, change: (time: string) => void) {
+  const step = 30, last = (24 * 60) / step - 1;
+  return slider({
+    label, min: 0, max: last, step: 1, format: clockLabel,
+    toPosition: (minutes) => Math.min(last, Math.round(minutes / step)),
+    fromPosition: (i) => i * step,
+  }, (minutes) => change(formatClock(minutes)));
 }
 
 async function start() {
@@ -64,7 +74,15 @@ async function start() {
   $("blink-now").addEventListener("click", () => void store.blinkNow());
 
   // ---- Animation and its options ----
-  const picker = buildPicker(Object.values(animations), (animation) => store.editGeneral({ animation }, PICK_MS));
+  const picker = buildPicker(Object.values(animations), {
+    pick: (animation) => store.editGeneral({ animation }, PICK_MS),
+    rotate: (rotate) => store.editGeneral({ rotate }),
+    // From the store, so hearts clicked before the last one is saved all count.
+    favorite: (id, on) => {
+      const others = store.general.favorites.filter((f) => f !== id);
+      store.editGeneral({ favorites: on ? [...others, id] : others });
+    },
+  });
   $("picker").append(picker.el);
 
   let controls: Control<Options> | null = null;
@@ -112,6 +130,12 @@ async function start() {
   });
   $("timing").append(interval.el, h("div", { class: "quick", role: "group", "aria-label": "Common intervals" }, ...quick.map((q) => q.button)));
 
+  const quiet = toggle("Quiet hours", (quietHours) => store.editGeneral({ quietHours }));
+  const quietFrom = clockSlider("From", (time) => store.editGeneral({ quietFrom: time }, DRAG_MS));
+  const quietTo = clockSlider("Until", (time) => store.editGeneral({ quietTo: time }, DRAG_MS));
+  const quietNote = h("p", { class: "note", role: "status" });
+  $("timing").append(quiet.el, quietFrom.el, quietTo.el, quietNote);
+
   // ---- Behavior ----
   const paused = toggle("Pause reminders", (on) => store.editGeneral({ paused: on }));
   const idle = toggle("Pause when I'm away", (on) => store.editGeneral({ pauseWhenIdle: on }));
@@ -125,10 +149,16 @@ async function start() {
 
   function render() {
     const g = store.general;
-    picker.set(current().id);
+    picker.set({ animation: current().id, rotate: g.rotate, favorites: g.favorites });
     showControls();
     interval.set(g.intervalSecs);
     for (const { button, secs } of quick) button.setAttribute("aria-pressed", String(secs === g.intervalSecs));
+    quiet.set(g.quietHours);
+    quietFrom.set(parseClock(g.quietFrom));
+    quietTo.set(parseClock(g.quietTo));
+    quietFrom.input.disabled = quietTo.input.disabled = !g.quietHours;
+    const quietText = g.quietHours && g.quietFrom === g.quietTo ? "Both times are the same, so there are no quiet hours." : "";
+    if (quietNote.textContent !== quietText) quietNote.textContent = quietText;
     paused.set(g.paused);
     idle.set(g.pauseWhenIdle);
     idleAfter.set(g.idleAfterSecs);

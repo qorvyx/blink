@@ -84,8 +84,13 @@ button.quiet:hover { color: var(--ink); }
 .hero-actions { display: flex; gap: 8px; }
 
 /* ---- Animation picker ---- */
-.picker { grid-area: picker; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; scroll-padding: 8px; }
+.picker { grid-area: picker; min-height: 0; overflow-y: auto; padding: 0 16px 20px; scroll-padding: 70px 8px 8px; }
 .picker h3 { margin: 14px 4px 4px; color: var(--muted); }
+/* Stays in view: the list opens scrolled to the chosen animation. */
+.rotate { position: sticky; top: 0; z-index: 1; padding: 0 4px 8px; background: var(--desk); }
+/* The switch sits beside its text: at the far edge it would look unrelated. */
+.rotate .toggle { grid-template-columns: auto auto; justify-content: start; gap: 12px; }
+.rotate .note:not(:empty) { margin-top: 2px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 4px; }
 .tile { position: relative; display: grid; align-content: start; gap: 2px; padding: 6px 6px 8px; border-radius: 9px; text-align: center; }
 .tile input { position: absolute; inset: 0; opacity: 0; margin: 0; }
@@ -96,6 +101,23 @@ button.quiet:hover { color: var(--ink); }
 .tile:has(:checked) { background: var(--iris-wash); box-shadow: inset 0 0 0 2px var(--iris); }
 .tile:has(:checked) .name { font-weight: 600; }
 .tile:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
+.tile-box { position: relative; display: grid; }
+.heart {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-content: center;
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.heart[hidden] { display: none; }
+.heart path { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; }
+.heart[aria-pressed="true"] { color: var(--iris); }
+.heart[aria-pressed="true"] path { fill: currentColor; }
 .no-picture { align-content: stretch; }
 .no-picture .picture { display: none; }
 .no-picture .name { display: grid; place-content: center; min-height: 80px; font-size: 15px; }
@@ -110,6 +132,7 @@ button.quiet:hover { color: var(--ink); }
 .note { color: var(--muted); font-size: 13px; }
 .note:not(:empty) { margin-top: 6px; }
 .stack > .note { margin: -10px 0 0; }
+.stack > .note:empty { display: none; }
 
 .field { display: grid; gap: 6px; }
 .field-head { display: flex; justify-content: space-between; gap: 12px; }
@@ -239,6 +262,7 @@ input.code { width: 100%; min-height: 30px; padding: 2px 8px; font-size: 13px; }
   .screen { max-height: 42vh; justify-self: center; width: min(100%, 42vh * 16 / 9); }
   .hero-bar { flex-direction: column; align-items: flex-start; justify-content: center; padding: 0; }
   .picker { overflow: visible; padding-top: 10px; }
+  .rotate { position: static; }
   .tile { scroll-margin-top: calc(42vh + 40px); }
   .controls { overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
   .controls :is(input, button, summary) { scroll-margin-top: calc(42vh + 60px); }

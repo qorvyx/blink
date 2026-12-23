@@ -337,6 +337,7 @@ dependencies = [
 name = "blink"
 version = "0.3.1"
 dependencies = [
+ "chrono",
  "env_logger",
  "gtk",
  "log",

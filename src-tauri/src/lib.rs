@@ -1,6 +1,8 @@
 mod control;
 mod overlay;
 mod platform;
+mod quiet;
+mod rotation;
 mod scheduler;
 mod settings;
 mod tray;
@@ -24,6 +26,8 @@ pub struct AppState {
     pub idle: Arc<AtomicBool>,
     /// Animations reported by the overlay page.
     pub animations: Mutex<Vec<overlay::AnimationInfo>>,
+    /// Which favorites have played, while rotating through them.
+    pub rotation: Mutex<rotation::Rotation>,
     /// "Pause reminders" is on. The scheduler keeps its own copy; this one is
     /// what the tray and the settings window show. Not saved: a restart resumes.
     pub paused: AtomicBool,
@@ -89,6 +93,7 @@ pub fn run() {
                 scheduler: tx,
                 idle,
                 animations: Mutex::new(Vec::new()),
+                rotation: Mutex::default(),
                 paused: AtomicBool::new(false),
                 idle_supported,
                 save_error: Mutex::new(None),

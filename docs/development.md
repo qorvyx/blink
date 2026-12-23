@@ -96,10 +96,13 @@ src-tauri/src/
                    next reminder is less than 15 s away.
                    A watchdog (30 s, longer for slow `speed`) hides it if the page
                    never answers; late answers from older runs are ignored.
+  rotation.rs      which favorite comes next: a random order in which each plays once per round
+  quiet.rs         the time of day, and whether it is in the quiet hours
   control.rs       changes and saves settings, for the tray and the settings window alike;
                    the window (created on open, destroyed on close) and its commands,
                    which check everything the page sends
-  tray.rs          open settings, blink now, skip, pause, pause 30 min, interval, start at login
+  tray.rs          open settings, interval, blink now, skip, pause, pause 30 min, quiet hours,
+                   animation or rotation, the animation's main options, start at login
   settings.rs      versioned JSON, atomic writes, defaults for missing fields
   platform/        everything OS-specific, behind a few functions:
     linux.rs       Wayland → overlay via XWayland; GTK no-focus hints;

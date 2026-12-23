@@ -68,9 +68,13 @@ On Linux the file is `~/.config/app.blinkreminder.desktop/settings.json`:
 |---|---|
 | `interval_secs` | seconds between reminders (5–3600, default 60) |
 | `animation` | an id from the [list of animations](docs/development.md#animations) |
+| `rotate` | play a different favorite each time instead of `animation` |
+| `favorites` | the animation ids to rotate through; empty means all of them |
 | `animation_options` | one object per animation id. Every option is written into the file on startup with its default, so all knobs are visible, e.g. `size`, `position`, `blinks`, colors and `speed`. Options that no longer exist are removed from the file automatically |
 | `pause_when_idle` | skip reminders while you're away |
 | `idle_after_secs` | how long without input counts as away |
+| `quiet_hours` | no reminders between `quiet_from` and `quiet_to` |
+| `quiet_from`, `quiet_to` | local time on a 24-hour clock, default `"22:00"` and `"08:00"`; may run over midnight |
 
 </details>
 

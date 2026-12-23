@@ -2,9 +2,10 @@
 //! (Linux: ~/.config/<identifier>/settings.json). Hand-editable on purpose;
 //! unknown or missing fields fall back to defaults.
 
+use crate::quiet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{fs, io, ops::RangeInclusive, path::Path};
+use std::{collections::HashSet, fs, io, ops::RangeInclusive, path::Path};
 
 /// Bump when the file format changes, and add a step to `migrate`.
 pub const SETTINGS_VERSION: u32 = 3;
@@ -24,6 +25,10 @@ pub struct Settings {
     pub interval_secs: u64,
     /// Animation id, see src/overlay/animations/index.ts.
     pub animation: String,
+    /// Play a different favorite each time instead of `animation`.
+    pub rotate: bool,
+    /// Animation ids to rotate through; empty means all of them.
+    pub favorites: Vec<String>,
     /// Options per animation id, merged over that animation's defaults.
     /// Filled in with every animation's defaults on startup, so all knobs
     /// are visible in the file.
@@ -32,6 +37,10 @@ pub struct Settings {
     pub pause_when_idle: bool,
     /// How long without input counts as "away".
     pub idle_after_secs: u32,
+    /// No reminders from `quiet_from` up to `quiet_to`, see quiet.rs.
+    pub quiet_hours: bool,
+    pub quiet_from: String,
+    pub quiet_to: String,
 }
 
 /// Why `Settings::try_load` failed.
@@ -58,9 +67,14 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             interval_secs: 60,
             animation: "cat".into(),
+            rotate: false,
+            favorites: Vec::new(),
             animation_options: Map::new(),
             pause_when_idle: true,
             idle_after_secs: 60,
+            quiet_hours: false,
+            quiet_from: "22:00".into(),
+            quiet_to: "08:00".into(),
         }
     }
 }
@@ -158,9 +172,17 @@ impl Settings {
         self
     }
 
-    /// Options for the chosen animation (empty if none are set).
-    pub fn current_options(&self) -> Value {
-        self.animation_options.get(&self.animation).cloned().unwrap_or_else(|| json!({}))
+    /// Options for one animation (empty if none are set).
+    pub fn options_for(&self, id: &str) -> Value {
+        self.animation_options.get(id).cloned().unwrap_or_else(|| json!({}))
+    }
+
+    /// Whether the time of day `now` is in the quiet hours, if they are on.
+    pub fn is_quiet(&self, now: u32) -> bool {
+        match (quiet::parse(&self.quiet_from), quiet::parse(&self.quiet_to)) {
+            (Some(from), Some(to)) => self.quiet_hours && quiet::contains(from, to, now),
+            _ => false,
+        }
     }
 
     /// Sets some options of one animation (not necessarily the chosen one).
@@ -182,7 +204,7 @@ impl Settings {
     /// True if the chosen animation's options already have these values.
     /// Numbers compare by value, so 0.1 written as 0.10 still matches.
     pub fn has_options(&self, patch: &Map<String, Value>) -> bool {
-        let current = self.current_options();
+        let current = self.options_for(&self.animation);
         patch.iter().all(|(k, v)| match (current.get(k), v) {
             (Some(Value::Number(a)), Value::Number(b)) => a.as_f64() == b.as_f64(),
             (Some(a), b) => a == b,
@@ -192,7 +214,8 @@ impl Settings {
 
     /// Makes the file match the animations that exist: adds missing options
     /// with their defaults, removes options and animations that no longer
-    /// exist, and falls back to the first animation if the chosen one is gone.
+    /// exist (also from the favorites), and falls back to the first animation
+    /// if the chosen one is gone.
     /// User values for existing options are never changed. Returns true if
     /// anything changed.
     pub fn sync_animations<'a>(
@@ -205,6 +228,10 @@ impl Settings {
         let before = self.animation_options.len();
         self.animation_options.retain(|id, _| available.iter().any(|(a, _)| a == id));
         changed |= self.animation_options.len() != before;
+
+        let before = self.favorites.len();
+        self.favorites.retain(|id| available.iter().any(|(a, _)| a == id));
+        changed |= self.favorites.len() != before;
 
         for (id, defaults) in &available {
             let entry = self.animation_options.entry(id.to_string()).or_insert_with(|| json!({}));
@@ -237,11 +264,23 @@ impl Settings {
         self
     }
 
-    /// Brings the numbers within their limits. Used for the file and for
-    /// changes from the settings window, so both follow the same rules.
+    /// Brings the numbers within their limits, replaces times that aren't
+    /// "HH:MM" and drops repeated favorites. Used for the file and for changes
+    /// from the settings window, so both follow the same rules.
     pub fn sanitize(&mut self) {
         self.interval_secs = self.interval_secs.clamp(*INTERVAL_SECS.start(), *INTERVAL_SECS.end());
         self.idle_after_secs = self.idle_after_secs.clamp(*IDLE_AFTER_SECS.start(), *IDLE_AFTER_SECS.end());
+        let default = Self::default();
+        for (name, time, default) in
+            [("quiet_from", &mut self.quiet_from, default.quiet_from), ("quiet_to", &mut self.quiet_to, default.quiet_to)]
+        {
+            if quiet::parse(time).is_none() {
+                log::warn!("{name} {time:?} is not a time like \"22:00\"; using {default}");
+                *time = default;
+            }
+        }
+        let mut seen = HashSet::new();
+        self.favorites.retain(|id| seen.insert(id.clone()));
     }
 }
 
@@ -256,6 +295,28 @@ mod tests {
         assert_eq!(s.interval_secs, 5);
         assert_eq!(s.animation, "cat");
         assert_eq!(s.version, SETTINGS_VERSION);
+    }
+
+    #[test]
+    fn rotation_and_quiet_hours_are_off_and_cleaned_up() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!s.rotate && s.favorites.is_empty() && !s.quiet_hours);
+        assert_eq!((s.quiet_from.as_str(), s.quiet_to.as_str()), ("22:00", "08:00"));
+
+        let s: Settings = serde_json::from_str(
+            r#"{ "favorites": ["tv", "cat", "tv", "gone"], "quiet_hours": true, "quiet_from": "9pm", "quiet_to": "07:30" }"#,
+        )
+        .unwrap();
+        let mut s = s.migrate().sanitized();
+        assert_eq!((s.quiet_from.as_str(), s.quiet_to.as_str()), ("22:00", "07:30"));
+        assert_eq!(s.favorites, ["tv", "cat", "gone"]);
+        let none = Map::new();
+        s.sync_animations([("cat", &none), ("tv", &none)]);
+        assert_eq!(s.favorites, ["tv", "cat"]);
+
+        assert!(s.is_quiet(23 * 60) && s.is_quiet(0) && !s.is_quiet(12 * 60));
+        s.quiet_hours = false;
+        assert!(!s.is_quiet(23 * 60));
     }
 
     #[test]
@@ -323,7 +384,7 @@ mod tests {
         s.sync_animations([("cat", cat.as_object().unwrap()), ("eyes", eyes.as_object().unwrap())]);
         assert_eq!(s.animation, "eyes");
         assert_eq!(
-            s.current_options(),
+            s.options_for("eyes"),
             json!({ "eyeSize": 240, "irisColor": "#2680c2", "count": 1, "lashes": false, "speed": 1 })
         );
         assert_eq!(s.animation_options["cat"], json!({ "size": 340 }));
@@ -336,7 +397,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{ "animation": "one-eye" }"#).unwrap();
         let s = s.migrate();
         assert_eq!(s.animation, "eyes");
-        assert_eq!(s.current_options(), json!({ "count": 1 }));
+        assert_eq!(s.options_for("eyes"), json!({ "count": 1 }));
     }
 
     #[test]

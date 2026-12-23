@@ -4,7 +4,7 @@
 //! all the rest of Blink, so the page is loaded only around a reminder: the
 //! scheduler decides when (`load`, `unload`).
 
-use crate::{AppState, control, platform, scheduler::Command, settings::Settings};
+use crate::{AppState, control, platform, scheduler::Command, rotation::random_below, settings::Settings};
 use serde_json::{Value, json};
 use std::{sync::atomic::Ordering, time::Duration};
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder, ipc::Channel};
@@ -220,9 +220,35 @@ fn finish_run(app: &AppHandle, generation: Option<u64>) -> bool {
     true
 }
 
-/// Plays the chosen animation, unless one is on screen already. Returns false,
-/// doing nothing, if the page isn't loaded.
-pub fn play(app: &AppHandle) -> bool {
+/// Which animation a request is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    /// The next favorite while rotating, else the chosen animation.
+    Next,
+    /// The chosen animation, even while rotating.
+    Chosen,
+}
+
+/// The animation to play now, with its own options.
+fn pick(state: &AppState, pick: Pick) -> (String, Value) {
+    let s = state.settings.lock().unwrap().clone();
+    let next = if pick == Pick::Next && s.rotate {
+        // Before the page has reported its animations, there are none to rotate through.
+        let all: Vec<String> = state.animations.lock().unwrap().iter().map(|a| a.id.clone()).collect();
+        let favorites: Vec<String> = s.favorites.iter().filter(|id| all.contains(id)).cloned().collect();
+        let pool = if favorites.is_empty() { all } else { favorites };
+        state.rotation.lock().unwrap().next(&pool, random_below)
+    } else {
+        None
+    };
+    let animation = next.unwrap_or_else(|| s.animation.clone());
+    let options = s.options_for(&animation);
+    (animation, options)
+}
+
+/// Plays an animation, unless one is on screen already. Returns false, doing
+/// nothing, if the page isn't loaded.
+pub fn play(app: &AppHandle, what: Pick) -> bool {
     let state = app.state::<AppState>();
     // New generation before show(), under the same lock as finish_run(): a
     // late overlay_done or watchdog from an older run then fails its
@@ -257,10 +283,7 @@ pub fn play(app: &AppHandle) -> bool {
         }
     };
 
-    let (animation, options) = {
-        let s = state.settings.lock().unwrap();
-        (s.animation.clone(), s.current_options())
-    };
+    let (animation, options) = pick(&state, what);
     log::debug!("overlay shown on {} monitor(s), playing {animation}", screens.len());
     let watchdog = watchdog_for(&options);
     let payload = json!({ "animation": animation, "options": options, "generation": generation, "screens": screens });

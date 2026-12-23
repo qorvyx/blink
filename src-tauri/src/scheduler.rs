@@ -2,7 +2,11 @@
 //! async task sleeps until the next deadline (no polling) and wakes early only
 //! for commands from the tray, the settings window and the overlay.
 
-use crate::{AppState, overlay, platform};
+use crate::{
+    AppState,
+    overlay::{self, Pick},
+    platform, quiet,
+};
 use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager};
 use tokio::{
@@ -13,7 +17,7 @@ use tokio::{
 #[derive(Debug)]
 pub enum Command {
     /// Show a reminder right away (does not change the schedule).
-    BlinkNow,
+    BlinkNow(Pick),
     /// Don't show the next reminder.
     SkipNext,
     SetPaused(bool),
@@ -74,18 +78,37 @@ async fn sleep_until_some(at: Option<Instant>) {
     }
 }
 
-/// Plays now if the overlay page is loaded. Otherwise loads it and returns when
-/// to give up waiting for `Command::OverlayReady`: `waiting`, if a reminder
-/// waits already, so that short intervals don't keep pushing that back.
-fn play_or_load(app: &AppHandle, waiting: Option<Instant>) -> Option<Instant> {
-    if overlay::play(app) {
+/// A reminder that waits for the overlay page to load.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Waiting {
+    what: Pick,
+    /// When to give up.
+    until: Instant,
+}
+
+impl Waiting {
+    /// Adds a request to one that may be waiting already. That one keeps its
+    /// time limit, so that short intervals don't keep pushing it back. An
+    /// animation someone asked for wins over the next one in the rotation.
+    fn add(waiting: Option<Self>, what: Pick, now: Instant) -> Self {
+        match waiting {
+            Some(w) => Self { what: if w.what == Pick::Chosen { w.what } else { what }, ..w },
+            None => Self { what, until: now + LOAD_TIMEOUT },
+        }
+    }
+}
+
+/// Plays now if the overlay page is loaded. Otherwise loads it and returns the
+/// reminder that now waits for `Command::OverlayReady`.
+fn play_or_load(app: &AppHandle, what: Pick, waiting: Option<Waiting>) -> Option<Waiting> {
+    if overlay::play(app, what) {
         return None;
     }
     if let Err(e) = overlay::load(app) {
         log::error!("could not load the overlay: {e}");
         return None;
     }
-    waiting.or_else(|| Some(Instant::now() + LOAD_TIMEOUT))
+    Some(Waiting::add(waiting, what, Instant::now()))
 }
 
 pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
@@ -98,8 +121,7 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
         // End of a "Pause for 30 minutes", while it is still ahead.
         let mut snoozed_until: Option<Instant> = None;
         let mut deadline = Deadline::after(interval(&app));
-        // Set while a reminder waits for the page to load: when to give up.
-        let mut waiting: Option<Instant> = None;
+        let mut waiting: Option<Waiting> = None;
         // When to see whether the page can be unloaded.
         let mut unload_check: Option<Instant> = None;
 
@@ -107,7 +129,7 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
             tokio::select! {
                 _ = sleep_until_some(unload_check) => {
                     unload_check = None;
-                    let needed_soon = !paused && deadline.at < Instant::now() + KEEP_IF_WITHIN;
+                    let needed_soon = !paused && !quiet_now(&app) && deadline.at < Instant::now() + KEEP_IF_WITHIN;
                     // Before the first load is done there are no animations to choose from.
                     let started = !app.state::<AppState>().animations.lock().unwrap().is_empty();
                     if started && waiting.is_none() && !needed_soon {
@@ -115,7 +137,7 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
                     }
                     continue;
                 }
-                _ = sleep_until_some(waiting) => {
+                _ = sleep_until_some(waiting.map(|w| w.until)) => {
                     log::warn!("the overlay page didn't load in time; no reminder");
                     waiting = None;
                     overlay::unload(&app); // the next reminder tries again
@@ -123,10 +145,13 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
                 _ = sleep_until(deadline.at), if !paused => {
                     if deadline.looks_like_resume() {
                         log::info!("woke from sleep; restarting countdown");
-                    } else if std::mem::take(&mut skip_next) {
-                        log::info!("skipped one reminder");
                     } else if may_remind(&app).await {
-                        waiting = play_or_load(&app, waiting);
+                        // Only here: a reminder that wasn't due to show can't use up the skip.
+                        if std::mem::take(&mut skip_next) {
+                            log::info!("skipped one reminder");
+                        } else {
+                            waiting = play_or_load(&app, Pick::Next, waiting);
+                        }
                     }
                     snoozed_until = None;
                     deadline = Deadline::after(interval(&app));
@@ -135,7 +160,7 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
                     let Some(cmd) = cmd else { break };
                     log::debug!("scheduler command: {cmd:?}");
                     match cmd {
-                        Command::BlinkNow => waiting = play_or_load(&app, waiting),
+                        Command::BlinkNow(what) => waiting = play_or_load(&app, what, waiting),
                         Command::SkipNext => skip_next = true,
                         Command::SetPaused(p) => {
                             paused = p;
@@ -157,8 +182,8 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
                             deadline = Deadline::after(delay);
                         }
                         Command::OverlayReady => {
-                            if waiting.take().is_some() {
-                                overlay::play(&app);
+                            if let Some(w) = waiting.take() {
+                                overlay::play(&app, w.what);
                             }
                         }
                         Command::OverlayIdle => {} // only for the check below
@@ -174,8 +199,16 @@ pub fn spawn(app: AppHandle, mut rx: UnboundedReceiver<Command>) {
 /// Longest wait for the screen-lock check before reminding anyway.
 const SCREEN_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
 
+fn quiet_now(app: &AppHandle) -> bool {
+    app.state::<AppState>().settings.lock().unwrap().is_quiet(quiet::now())
+}
+
 /// Whether a reminder that is due may be shown: no pause rule says not to.
 async fn may_remind(app: &AppHandle) -> bool {
+    if quiet_now(app) {
+        log::debug!("quiet hours; no reminder");
+        return false;
+    }
     let state = app.state::<AppState>();
     let pause_when_idle = state.settings.lock().unwrap().pause_when_idle;
     if pause_when_idle && state.idle.load(std::sync::atomic::Ordering::Relaxed) {
@@ -200,6 +233,17 @@ async fn may_remind(app: &AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_request_keeps_its_time_and_the_explicit_choice() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(5);
+        let first = Waiting::add(None, Pick::Next, now);
+        assert_eq!(first, Waiting { what: Pick::Next, until: now + LOAD_TIMEOUT });
+        let chosen = Waiting::add(Some(first), Pick::Chosen, later);
+        assert_eq!(chosen, Waiting { what: Pick::Chosen, until: first.until });
+        assert_eq!(Waiting::add(Some(chosen), Pick::Next, later), chosen);
+    }
 
     #[test]
     fn reschedule_keeps_a_longer_snooze_and_drops_a_shorter_one() {

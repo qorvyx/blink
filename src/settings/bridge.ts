@@ -12,6 +12,14 @@ export interface General {
   idleAfterSecs: number;
   paused: boolean;
   autostart: boolean;
+  /** Play a different animation each time. */
+  rotate: boolean;
+  /** Ids of the animations that take turns; all of them if empty. */
+  favorites: string[];
+  quietHours: boolean;
+  /** 24-hour "HH:MM". */
+  quietFrom: string;
+  quietTo: string;
 }
 
 /** Everything Rust knows; sent with every answer and after every change. */
