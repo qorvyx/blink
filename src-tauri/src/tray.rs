@@ -22,23 +22,13 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt as _;
 
-const INTERVALS: &[(u64, &str)] = &[
-    (10, "10 seconds"),
-    (20, "20 seconds"),
-    (30, "30 seconds"),
-    (60, "1 minute"),
-    (120, "2 minutes"),
-    (300, "5 minutes"),
-    (600, "10 minutes"),
-    (1200, "20 minutes"),
-    (1800, "30 minutes"),
-    (3600, "1 hour"),
-];
+/// The intervals to choose from, in seconds.
+const INTERVALS: &[u64] = &[10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600];
 
 struct TrayItems {
     pause: CheckMenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
-    /// "Remind every: 1 minute", with the interval its title shows. Replaced
+    /// "Remind every: 1 m", with the interval its title shows. Replaced
     /// when that changes: on Linux, a new title of a submenu never gets to the tray.
     every: Mutex<(u64, Submenu<Wry>)>,
     /// The menus that come and go are inserted before this separator.
@@ -105,7 +95,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     });
 
     TrayIconBuilder::with_id("main")
-        .icon(app.default_window_icon().cloned().expect("bundle icon missing"))
+        // Its own picture, not the app's icon: changing the logo leaves the tray alone.
+        .icon(tauri::include_image!("icons/tray.png"))
         .tooltip(tooltip(current))
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -114,11 +105,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// "Remind every: 1 minute", with the common intervals; none is ticked for another one.
+/// "Remind every: 1 m", with the common intervals; none is ticked for another one.
 fn every_menu(app: &AppHandle, secs: u64) -> tauri::Result<Submenu<Wry>> {
     let menu = Submenu::new(app, format!("Remind every: {}", duration(secs)), true)?;
-    for (s, label) in INTERVALS {
-        menu.append(&CheckMenuItem::with_id(app, format!("every_{s}"), *label, true, *s == secs, None::<&str>)?)?;
+    for &s in INTERVALS {
+        menu.append(&CheckMenuItem::with_id(app, format!("every_{s}"), duration(s), true, s == secs, None::<&str>)?)?;
     }
     Ok(menu)
 }
@@ -250,16 +241,10 @@ pub fn show_animation(app: &AppHandle) {
     rebuild_option_menus(app, &items);
 }
 
-/// "1 minute", "45 seconds"; short for the ones only reachable by hand: "2 min 30 s".
+/// Short, to fit the menu: "30 s", "1 m", "2 m 30 s", "1 h".
 fn duration(secs: u64) -> String {
-    if let Some((_, label)) = INTERVALS.iter().find(|(s, _)| *s == secs) {
-        return (*label).into();
-    }
-    match (secs / 60, secs % 60) {
-        (0, secs) => format!("{secs} seconds"),
-        (mins, 0) => format!("{mins} minutes"),
-        (mins, secs) => format!("{mins} min {secs} s"),
-    }
+    let parts = [(secs / 3600, "h"), (secs % 3600 / 60, "m"), (secs % 60, "s")];
+    parts.iter().filter(|(n, _)| *n > 0).map(|(n, unit)| format!("{n} {unit}")).collect::<Vec<_>>().join(" ")
 }
 
 fn tooltip(secs: u64) -> String {
@@ -348,4 +333,15 @@ pub fn show_paused(app: &AppHandle) {
 /// Shows what is really set: a click flips the tick even if the change failed.
 pub fn show_autostart(app: &AppHandle) {
     let _ = app.state::<TrayItems>().autostart.set_checked(control::autostart_on(app));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_are_short() {
+        let all = [5, 30, 60, 90, 150, 600, 3600].map(duration);
+        assert_eq!(all, ["5 s", "30 s", "1 m", "1 m 30 s", "2 m 30 s", "10 m", "1 h"]);
+    }
 }
