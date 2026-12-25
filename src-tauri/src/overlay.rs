@@ -26,6 +26,11 @@ fn watchdog_for(options: &Value) -> Duration {
     WATCHDOG.div_f64(speed).max(WATCHDOG)
 }
 
+/// Watchdog time for a break that is shown for `secs`.
+fn break_watchdog(secs: u64) -> Duration {
+    Duration::from_secs(secs + 15).max(WATCHDOG)
+}
+
 /// The overlay page's state.
 pub enum Page {
     /// Not there: unloaded to save memory, or crashed.
@@ -220,6 +225,22 @@ fn finish_run(app: &AppHandle, generation: Option<u64>) -> bool {
     true
 }
 
+/// Hides the overlay if it shows a break; false if it doesn't.
+pub fn end_break(app: &AppHandle) -> bool {
+    let state = app.state::<AppState>();
+    {
+        let _guard = state.overlay_lock.lock().unwrap();
+        if !state.overlay_busy.load(Ordering::Acquire) || !state.break_on_screen.load(Ordering::Acquire) {
+            return false;
+        }
+        log::debug!("break ended early");
+        finish(app);
+    }
+    // Or the next animation would start with a flash of this break.
+    unload(app);
+    true
+}
+
 /// Which animation a request is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
@@ -227,11 +248,17 @@ pub enum Pick {
     Next,
     /// The chosen animation, even while rotating.
     Chosen,
+    /// A break from the screen, which isn't one of the animations to choose.
+    Break,
 }
 
-/// The animation to play now, with its own options.
-fn pick(state: &AppState, pick: Pick) -> (String, Value) {
+/// The animation to play now, with its own options and watchdog time.
+fn pick(state: &AppState, pick: Pick) -> (String, Value, Duration) {
     let s = state.settings.lock().unwrap().clone();
+    if pick == Pick::Break {
+        let secs = s.smart.break_shown().as_secs();
+        return ("break".into(), json!({ "secs": secs }), break_watchdog(secs));
+    }
     let next = if pick == Pick::Next && s.rotate {
         // Before the page has reported its animations, there are none to rotate through.
         let all: Vec<String> = state.animations.lock().unwrap().iter().map(|a| a.id.clone()).collect();
@@ -243,12 +270,24 @@ fn pick(state: &AppState, pick: Pick) -> (String, Value) {
     };
     let animation = next.unwrap_or_else(|| s.animation.clone());
     let options = s.options_for(&animation);
-    (animation, options)
+    let watchdog = watchdog_for(&options);
+    (animation, options, watchdog)
 }
 
-/// Plays an animation, unless one is on screen already. Returns false, doing
-/// nothing, if the page isn't loaded.
-pub fn play(app: &AppHandle, what: Pick) -> bool {
+/// What became of a request to play.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Played {
+    Started,
+    /// Something is on screen already.
+    Busy,
+    /// Nothing was done: the page must be loaded first.
+    NotLoaded,
+    /// See the log.
+    Failed,
+}
+
+/// Plays an animation, unless one is on screen already.
+pub fn play(app: &AppHandle, what: Pick) -> Played {
     let state = app.state::<AppState>();
     // New generation before show(), under the same lock as finish_run(): a
     // late overlay_done or watchdog from an older run then fails its
@@ -259,18 +298,19 @@ pub fn play(app: &AppHandle, what: Pick) -> bool {
         let _guard = state.overlay_lock.lock().unwrap();
         let channel = match &*state.overlay_page.lock().unwrap() {
             Page::Ready(channel) => channel.clone(),
-            _ => return false,
+            _ => return Played::NotLoaded,
         };
         if state.overlay_busy.swap(true, Ordering::AcqRel) {
-            return true; // already on screen
+            return Played::Busy;
         }
+        state.break_on_screen.store(what == Pick::Break, Ordering::Release);
         (channel, state.overlay_generation.fetch_add(1, Ordering::AcqRel) + 1)
     };
     let Some(win) = app.get_webview_window(LABEL) else {
         // Destroyed by something else: load() makes a new one.
         *state.overlay_page.lock().unwrap() = Page::Unloaded;
         state.overlay_busy.store(false, Ordering::Release);
-        return false;
+        return Played::NotLoaded;
     };
     let screens = match show(&win) {
         Ok(screens) => screens,
@@ -279,18 +319,17 @@ pub fn play(app: &AppHandle, what: Pick) -> bool {
             // show() may have mapped the window before failing (e.g. click-through):
             // hide it, so a window that takes clicks never stays on screen.
             finish(app);
-            return true;
+            return Played::Failed;
         }
     };
 
-    let (animation, options) = pick(&state, what);
+    let (animation, options, watchdog) = pick(&state, what);
     log::debug!("overlay shown on {} monitor(s), playing {animation}", screens.len());
-    let watchdog = watchdog_for(&options);
     let payload = json!({ "animation": animation, "options": options, "generation": generation, "screens": screens });
     if let Err(e) = channel.send(payload) {
         log::error!("could not start animation: {e}");
         finish(app);
-        return true;
+        return Played::Failed;
     }
 
     let app = app.clone();
@@ -303,7 +342,7 @@ pub fn play(app: &AppHandle, what: Pick) -> bool {
             unload(&app);
         }
     });
-    true
+    Played::Started
 }
 
 /// A rectangle on the desktop, in physical pixels.
@@ -419,6 +458,11 @@ mod tests {
         for pair in [[rect(0, 0, 100, 100), rect(0, 0, 80, 60)], [rect(0, 0, 80, 60), rect(0, 0, 100, 100)], [rect(0, 0, 100, 100); 2]] {
             assert_eq!(layout(&pair), Some((rect(0, 0, 100, 100), vec![screen(0.0, 0.0, 1.0, 1.0)])));
         }
+    }
+
+    #[test]
+    fn the_watchdog_outlasts_every_break() {
+        assert_eq!([10, 20, 60].map(|secs| break_watchdog(secs).as_secs()), [30, 35, 75]);
     }
 
     #[test]

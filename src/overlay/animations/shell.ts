@@ -1,6 +1,6 @@
 import type { BlinkAnimation } from "./types";
 import {
-  EASE, Scene, clamp, colorMenu, darker, fadeTrack, fitWidth, gradient, hinged, lighter, mix, n1, nextId, place,
+  EASE, Scene, clamp, colorMenu, darker, fadeTrack, fitWidth, gradient, hinged, lighter, mix, n1, nextId, place, polyline,
   positionMenu, seeded, sizeMenu, svg, whileShut, type Key, type Position,
 } from "./kit";
 
@@ -37,7 +37,6 @@ const bow = (f: number) => Math.cos((f * Math.PI) / 2) ** 0.8;
 /** Where rib boundary `f` (corner to corner, -1 … 1) leaves the opening, and where it ends on the outside. */
 const archAt = (f: number, top: boolean): Pt => [CX + f * HALF, CY + (top ? -UP : DOWN) * bow(f)];
 const tipAt = (f: number, top: boolean): Pt => [CX + Math.sin(f * 1.3) * (top ? 180 : 162), CY + Math.cos(f * 1.3) * (top ? -170 : 112)];
-const line = (pts: Pt[]) => pts.map(([x, y], i) => `${i ? "L" : "M"}${n1(x)} ${n1(y)}`).join("");
 const steps = (n: number) => Array.from({ length: n + 1 }, (_, i) => i / n);
 
 /**
@@ -301,7 +300,7 @@ function drawShell(o: ShellOptions): DrawnShell {
 
   // --- Inside: nacre in shimmering layers, darkest at the back. -----------------------------
   const bowed = (g: number, h: number): Pt => [CX + (g * 2 - 1) * HALF, CY + h * bow(g * 2 - 1)];
-  const opening = `${line(steps(24).map((g) => bowed(g, -UP - 6)))}${line(steps(24).map((g) => bowed(1 - g, DOWN + 6))).replace("M", "L")}Z`;
+  const opening = `${polyline(steps(24).map((g) => bowed(g, -UP - 6)))}${polyline(steps(24).map((g) => bowed(1 - g, DOWN + 6))).replace("M", "L")}Z`;
   defs.push(
     gradient(ids.nacre, [[0, lighter(o.nacreColor, 62)], [0.45, lighter(o.nacreColor, 22)], [0.8, darker(o.nacreColor, 22)], [1, darker(o.nacreColor, 58)]], { cx: 0.5, cy: 0.58, r: 0.58 }),
     gradient(ids.shade, [[0, "#000", 0.62], [0.34, "#000", 0.18], [0.6, "#000", 0]], { x1: 0, x2: 0, y1: 0, y2: 1 }),
@@ -309,7 +308,7 @@ function drawShell(o: ShellOptions): DrawnShell {
     gradient(ids.glow, [[0, lighter(o.pearlColor, 50), 0.85], [0.6, o.pearlColor, 0.28], [1, o.pearlColor, 0]]),
     svg("clipPath", { id: ids.inside }, [svg("path", { d: opening })]),
   );
-  const swirl = (h: number) => line(steps(24).map((g) => bowed(g, h)));
+  const swirl = (h: number) => polyline(steps(24).map((g) => bowed(g, h)));
   const sheen = svg("g", {}, [svg("path", { d: "M150 70 L205 70 L170 260 L115 260 Z M232 70 L250 70 L215 260 L197 260 Z", fill: `url(#${ids.sheen})` })]);
 
   // --- Pearl. ---------------------------------------------------------------------------------

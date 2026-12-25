@@ -89,6 +89,8 @@ src-tauri/src/
   scheduler.rs     one async task, sleeps to the next deadline; tray commands wake it.
                    Also decides when the overlay page is loaded and unloaded.
                    Detects resume from sleep and restarts the countdown (no burst).
+                   For anything due, in this order: quiet hours, away, locked, calls and videos,
+                   skip, wait for a pause (then the checks once more), play.
   overlay.rs       one hidden, transparent, click-through, non-focusable window
                    over all monitors, created once; show → play request → page reports done → hide.
                    Its page is loaded for a reminder (about 0.3 s, still hidden) and
@@ -98,15 +100,23 @@ src-tauri/src/
                    never answers; late answers from older runs are ignored.
   rotation.rs      which favorite comes next: a random order in which each plays once per round
   quiet.rs         the time of day, and whether it is in the quiet hours
+  smart.rs         smart mode's decisions, without I/O: length of the session, the shorter
+                   interval, waiting for a pause, when a break is due
+  camera/          counts blinks with the webcam, see "Counting blinks"
   control.rs       changes and saves settings, for the tray and the settings window alike;
                    the window (created on open, destroyed on close) and its commands,
                    which check everything the page sends
   tray.rs          open settings, interval, blink now, skip, pause, pause 30 min, quiet hours,
-                   animation or rotation, the animation's main options, start at login
+                   smart mode, animation or rotation, the animation's main options, start at login
   settings.rs      versioned JSON, atomic writes, defaults for missing fields
   platform/        everything OS-specific, behind a few functions:
     linux.rs       Wayland → overlay via XWayland; GTK no-focus hints;
                    idle via ext-idle-notify-v1; screen lock via logind
+                   calls and videos: an idle notification that apps can hold back next to one
+                   they can't, plus KDE's and GNOME's services; Do Not Disturb over D-Bus
+                   (with version 1 of that protocol, input alone isn't reported: while a video
+                   plays, you never count as away, so the camera stays on, and "Wait for a
+                   pause" waits its full 5 minutes)
     fallback.rs    Windows/macOS placeholder (runs, no idle/lock detection yet)
 src/overlay/
   main.ts          overlay page: waits for play events, no timers or loops
@@ -117,6 +127,7 @@ src/settings/      the settings window (settings.html)
   main.ts          wires everything together
   store.ts         last state from Rust + edits not confirmed yet; debounce, order, errors
   bridge.ts        the only file that calls Rust
+  camera-view.ts   what the camera sees; with `BLINK_ENV=dev` also the blink test
   customize.ts     builds an animation's controls from its `defaults` and `menus`
   values.ts        labels, slider ranges, colors, durations; all by option name
   controls.ts      slider, switch, choice, position, color
@@ -126,9 +137,42 @@ src/settings/      the settings window (settings.html)
 Each window may only call its own commands: `src-tauri/build.rs` lists them all, and
 `src-tauri/capabilities/` says which window gets which.
 
+## Counting blinks
+
+`src-tauri/src/camera/`, Linux only. The camera is read by a second process: the same program, started as
+`blink --count-blinks <model folder>`. So the memory of the models is free again when it ends, and a crash in it only means normal reminders.
+
+- `supervisor.rs`: a task in Blink itself. The scheduler tells it when blinks should be counted: the switch is on, not paused, not
+  away, no quiet hours, and no locked screen, call or the like (looked at once a minute). It downloads the models if they are missing
+  (`models.rs`, checked by SHA-256), starts the helper, and stops it by closing its input, so the helper also ends when Blink does.
+  After a problem it tries again in 1 minute, then every 5 minutes. The scheduler never waits for any of this.
+- While your face is seen, you're not away, even without input: `away()` in `scheduler.rs`, also for the fresh countdown, breaks and long
+  sessions.
+- `helper.rs`: the second process. It writes one line a second, `{"seen":0.93,"slow":false,"shut":false,"dark":false}` (`slow`: fewer than 9 pictures, too few to count blinks; `shut`: the eyes are kept shut, so no reminder; `dark`: no face, and too little light for one), one right after each blink, `{"blink":7}`, and at the end why it stops, `{"end":"taken"}`.
+- `capture.rs`: pictures from the camera (V4L2). It lets go of the camera as soon as another program opens it.
+- `face.rs`: YuNet finds the face, MediaPipe Face Mesh the eyelids. `blinks.rs`: what is a blink.
+- `gaps.rs`: since when you haven't blinked. After a minute divided by `blinks_per_minute`, the scheduler reminds you (`no_blink()`), and the interval
+  doesn't count. After 5 reminders without a single blink the camera must be wrong, and the interval decides until there is one.
+
+The button "See what the camera sees" under Smart mode works while blinks are counted.
+It shows the camera's picture, how far the eyes are open and the blinks counted. The camera is on while it's open, whatever the settings say.
+Blink then writes `+` to the helper's input (`-` when it closes), and the helper sends every picture after a line of JSON (`View` in `mod.rs`), over the same pipe; they are never saved.
+With `BLINK_ENV=dev`, it also has a blink test, which saves numbers about the face, and it works with the switch off.
+
+Without a face, the helper takes about 1% of one CPU core; with one, about 33% and 37 MB. The accuracy test runs the helper's
+code over videos in which people labelled every blink ([Eyeblink8 and Talking Face](https://www.blinkingmatters.com/research)); it needs ffmpeg:
+
+```sh
+cd src-tauri
+BLINK_VIDEOS=<folder> BLINK_MODELS=<folder> cargo test --release camera -- --ignored --nocapture
+```
+
+At 15 pictures a second it found 97% of the blinks in Eyeblink8, and 95% of what it found was a blink.
+Eyes that stay shut count as one blink after half a second, and no reminder comes until they open (30 seconds at most).
+
 ## Measured (release build, KDE Wayland, Intel UHD 630)
 
-- Binary 5.6 MB; about 68 KB of JavaScript (gzipped) for all the animations.
+- Binary 8.6 MB, of which counting blinks and downloading its models take 2.9 MB; about 68 KB of JavaScript (gzipped) for all the animations.
 - CPU: ~0.37 CPU-seconds per minute at a 20 s interval (≈0.6 % of one core), nearly all during
   animations; ~0 while waiting.
 - Memory (PSS, software-rendered test session, 1600x900): about 75-85 MB while waiting, of which WebKit's
@@ -147,4 +191,4 @@ Each window may only call its own commands: `src-tauri/build.rs` lists them all,
    features, `malloc_trim`. Turning off hardware acceleration draws nothing here.
 2. Native Wayland overlay via layer-shell (KDE, Sway, Hyprland); keep XWayland for GNOME.
 3. Windows and macOS platform modules (macOS needs one window per monitor), with installers; signed packages and updates; Flatpak.
-4. Optional smart mode: local webcam blink detection.
+4. Counting blinks on Windows and macOS, and with webcams that only offer compressed pictures.

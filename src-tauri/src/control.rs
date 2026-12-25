@@ -9,11 +9,11 @@
 //! while calling into the menu or a window.
 
 use crate::{
-    AppState,
+    AppState, camera,
     overlay::{self, AnimationInfo, Pick},
     platform, quiet,
     scheduler::Command,
-    settings::{LoadError, Settings},
+    settings::{LoadError, Settings, Smart},
     tray,
 };
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,8 @@ const CHANGED_EVENT: &str = "settings://changed";
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Held while the window is being opened.
 static OPENING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Longest wait, before opening the window, to find out what the system supports.
+const SUPPORT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Longest text accepted for a string option (colors and choices are short).
 const MAX_TEXT_CHARS: usize = 200;
@@ -87,7 +89,36 @@ pub fn set_rotate(app: &AppHandle, on: bool) {
 pub fn set_quiet_hours(app: &AppHandle, on: bool) {
     change(app, |s| s.quiet_hours = on);
     tray::show_quiet_hours(app);
+    send(app, Command::SettingsChanged);
     notify(app);
+}
+
+/// Flips one switch of smart mode.
+pub fn toggle_smart(app: &AppHandle, switch: fn(&mut Smart) -> &mut bool) {
+    let before = smart(app);
+    change(app, |s| {
+        let on = switch(&mut s.smart);
+        *on = !*on;
+    });
+    smart_changed(app, before);
+    notify(app);
+}
+
+fn smart(app: &AppHandle) -> Smart {
+    app.state::<AppState>().settings.lock().unwrap().smart
+}
+
+/// Brings the tray and the scheduler up to date if smart mode is no longer as `before`.
+fn smart_changed(app: &AppHandle, before: Smart) {
+    let now = smart(app);
+    if now != before {
+        tray::show_smart(app);
+    }
+    // Else a break could come at once, after hours of work with the switch off.
+    if (now.break_reminder, now.break_every_secs) != (before.break_reminder, before.break_every_secs) {
+        send(app, Command::RestartBreaks);
+    }
+    send(app, Command::SettingsChanged);
 }
 
 pub fn set_options(app: &AppHandle, id: &str, patch: &Map<String, Value>) {
@@ -166,10 +197,12 @@ pub fn reload(app: &AppHandle) {
     *state.settings.lock().unwrap() = fresh;
     tray::show_interval(app);
     tray::show_quiet_hours(app);
+    tray::show_smart(app);
     // Ticks the chosen animation or the rotation, and rebuilds its option menus.
     tray::set_animations(app, &animations);
     platform::set_idle_timeout(idle_ms);
     send(app, Command::Reschedule);
+    send(app, Command::RestartBreaks);
     notify(app);
     log::info!("settings reloaded");
 }
@@ -194,6 +227,21 @@ pub struct Snapshot {
     quiet_hours: bool,
     quiet_from: String,
     quiet_to: String,
+    wait_for_pause: bool,
+    quiet_in_calls: bool,
+    fresh_start: bool,
+    long_sessions: bool,
+    break_reminder: bool,
+    break_every_secs: u64,
+    break_secs: u64,
+    count_blinks: bool,
+    blinks_per_minute: u32,
+    calls_supported: bool,
+    camera_supported: bool,
+    camera: camera::Status,
+    camera_has_models: bool,
+    /// Whether to offer the blink test in the camera view.
+    dev: bool,
     paused: bool,
     autostart: bool,
     save_error: Option<String>,
@@ -215,6 +263,20 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         quiet_hours: s.quiet_hours,
         quiet_from: s.quiet_from,
         quiet_to: s.quiet_to,
+        wait_for_pause: s.smart.wait_for_pause,
+        quiet_in_calls: s.smart.quiet_in_calls,
+        fresh_start: s.smart.fresh_start,
+        long_sessions: s.smart.long_sessions,
+        break_reminder: s.smart.break_reminder,
+        break_every_secs: s.smart.break_every_secs,
+        break_secs: s.smart.break_secs,
+        count_blinks: s.smart.count_blinks,
+        blinks_per_minute: s.smart.blinks_per_minute,
+        calls_supported: state.calls_supported.load(Ordering::Relaxed),
+        camera_supported: state.camera_supported(),
+        camera: state.camera.status(),
+        camera_has_models: camera::has_models(app),
+        dev: camera::dev(),
         paused: state.paused.load(Ordering::Relaxed),
         autostart: autostart_on(app),
         save_error: state.save_error.lock().unwrap().clone(),
@@ -248,6 +310,10 @@ pub fn open_window(app: &AppHandle) {
         if focus(&app) {
             return;
         }
+        // Asked now and not at startup: at login, the desktop's own services
+        // may start after Blink.
+        let supported = tokio::time::timeout(SUPPORT_TIMEOUT, platform::calls_supported()).await.unwrap_or(false);
+        app.state::<AppState>().calls_supported.store(supported, Ordering::Relaxed);
         if let Err(e) = create_window(&app) {
             log::error!("could not open the settings window: {e}");
         }
@@ -271,6 +337,9 @@ fn create_window(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let handle = win.clone();
     win.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            settings_view_camera(handle.app_handle().clone(), false);
+        }
         if let WindowEvent::CloseRequested { .. } = event {
             // Tauri leaves closing to the page because it listens for this
             // event; the page answers with settings_close. This handle belongs
@@ -307,6 +376,15 @@ pub struct GeneralPatch {
     quiet_hours: Option<bool>,
     quiet_from: Option<String>,
     quiet_to: Option<String>,
+    wait_for_pause: Option<bool>,
+    quiet_in_calls: Option<bool>,
+    fresh_start: Option<bool>,
+    long_sessions: Option<bool>,
+    break_reminder: Option<bool>,
+    break_every_secs: Option<u64>,
+    break_secs: Option<u64>,
+    count_blinks: Option<bool>,
+    blinks_per_minute: Option<u32>,
 }
 
 impl GeneralPatch {
@@ -349,6 +427,26 @@ impl GeneralPatch {
         if let Some(time) = &self.quiet_to {
             s.quiet_to = time.clone();
         }
+        let smart = &mut s.smart;
+        for (switch, on) in [
+            (&mut smart.wait_for_pause, self.wait_for_pause),
+            (&mut smart.quiet_in_calls, self.quiet_in_calls),
+            (&mut smart.fresh_start, self.fresh_start),
+            (&mut smart.long_sessions, self.long_sessions),
+            (&mut smart.break_reminder, self.break_reminder),
+            (&mut smart.count_blinks, self.count_blinks),
+        ] {
+            *switch = on.unwrap_or(*switch);
+        }
+        if let Some(secs) = self.break_every_secs {
+            smart.break_every_secs = secs;
+        }
+        if let Some(secs) = self.break_secs {
+            smart.break_secs = secs;
+        }
+        if let Some(blinks) = self.blinks_per_minute {
+            smart.blinks_per_minute = blinks;
+        }
     }
 }
 
@@ -356,7 +454,9 @@ impl GeneralPatch {
 pub fn settings_update(app: AppHandle, patch: GeneralPatch) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
     patch.check(&state.animations.lock().unwrap())?;
+    let smart_before = smart(&app);
     change(&app, |s| patch.apply(s));
+    smart_changed(&app, smart_before);
     if patch.animation.is_some() || patch.rotate.is_some() {
         tray::show_animation(&app);
     }
@@ -407,10 +507,47 @@ pub fn settings_set_autostart(app: AppHandle, on: bool) -> Result<Snapshot, Stri
 
 #[tauri::command]
 pub fn settings_blink_now(app: AppHandle) -> Result<(), String> {
+    play_now(&app, Pick::Chosen)
+}
+
+/// Shows a break once, as a try-out: the next one comes when it would have.
+#[tauri::command]
+pub fn settings_break_now(app: AppHandle) -> Result<(), String> {
+    play_now(&app, Pick::Break)
+}
+
+/// Opens or closes the camera view. Only while blinks are counted, or the first
+/// look would download the face model before anybody agreed to that.
+#[tauri::command]
+pub fn settings_view_camera(app: AppHandle, on: bool) {
+    let possible = smart(&app).count_blinks || camera::dev();
+    app.state::<AppState>().camera.set_viewed(on && possible);
+}
+
+/// The newest picture for the camera view, after a line of JSON (`camera::View`).
+/// Empty if there is no new one.
+#[tauri::command]
+pub fn settings_camera_picture(state: tauri::State<AppState>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(state.camera.take_view())
+}
+
+/// Saves one part of the blink test (see src/settings/blink-test.ts): numbers
+/// about the face, never pictures.
+#[tauri::command]
+pub fn settings_save_blink_test(app: AppHandle, run: u64, part: u32, data: String) -> Result<(), String> {
+    if !camera::dev() {
+        return Err("Only with BLINK_ENV=dev.".into());
+    }
+    let folder = app.path().app_data_dir().map_err(|e| e.to_string())?.join("blink-test");
+    let file = folder.join(format!("{run}-{part}.json"));
+    std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&file, data)).map_err(|e| e.to_string())
+}
+
+fn play_now(app: &AppHandle, what: Pick) -> Result<(), String> {
     if app.state::<AppState>().animations.lock().unwrap().is_empty() {
         return Err(STILL_STARTING.into());
     }
-    send(&app, Command::BlinkNow(Pick::Chosen));
+    send(app, Command::BlinkNow(what));
     Ok(())
 }
 
@@ -525,6 +662,12 @@ mod tests {
         s.sanitize();
         assert_eq!((s.interval_secs, s.idle_after_secs, s.pause_when_idle), (3600, 10, false));
         assert_eq!(s.animation, "cat");
+        let smart = json!({ "waitForPause": true, "breakReminder": true, "breakEverySecs": 60, "breakSecs": 100, "countBlinks": true, "blinksPerMinute": 99 });
+        patch(smart).unwrap().apply(&mut s);
+        patch(json!({ "breakReminder": false, "longSessions": true })).unwrap().apply(&mut s);
+        s.sanitize();
+        let expected = Smart { wait_for_pause: true, long_sessions: true, break_every_secs: 300, break_secs: 60, count_blinks: true, blinks_per_minute: 20, ..Smart::default() };
+        assert_eq!(s.smart, expected);
         patch(json!({ "animation": "tv" })).unwrap().apply(&mut s);
         assert_eq!((s.animation.as_str(), s.interval_secs), ("tv", 3600));
 

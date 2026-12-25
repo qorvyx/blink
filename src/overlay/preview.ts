@@ -1,8 +1,11 @@
 // Browser playground: `pnpm dev`, then open http://localhost:1420/preview.html.
 // Edit an animation file and it hot-reloads here; no app rebuild needed.
-import { animations, mergedOptions } from "./animations";
+import { animations as listed, mergedOptions } from "./animations";
+import { breakTime } from "./animations/break";
 import "./overlay.css";
 
+/** Those people can pick, and the one of a break. */
+const animations = { ...listed, [breakTime.id]: breakTime };
 const stage = document.getElementById("stage")!;
 const picker = document.getElementById("animation") as HTMLSelectElement;
 const optionsBox = document.getElementById("options") as HTMLTextAreaElement;

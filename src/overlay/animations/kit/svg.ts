@@ -1,4 +1,5 @@
 // Building SVG from code.
+import { n1 } from "./math";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -78,6 +79,9 @@ export function inked(
 
 /** Line segments [x1, y1, x2, y2] as path data. */
 export const segments = (ls: number[][]) => ls.map((l) => `M${l[0]} ${l[1]}L${l[2]} ${l[3]}`).join("");
+
+/** A path through points: "M… L… L…". */
+export const polyline = (points: [number, number][]) => points.map(([x, y], i) => `${i ? "L" : "M"}${n1(x)} ${n1(y)}`).join("");
 
 /** A four-pointed star around (0, 0): how far its points reach up and sideways, and how thick its waist is. */
 export const starPath = (long: number, short: number, waist: number) =>

@@ -29,6 +29,21 @@ export class Store {
   get idleSupported() {
     return this.server.idleSupported;
   }
+  get callsSupported() {
+    return this.server.callsSupported;
+  }
+  get cameraSupported() {
+    return this.server.cameraSupported;
+  }
+  get camera() {
+    return this.server.camera;
+  }
+  get cameraHasModels() {
+    return this.server.cameraHasModels;
+  }
+  get dev() {
+    return this.server.dev;
+  }
   get saveError() {
     return this.server.saveError;
   }
@@ -79,9 +94,13 @@ export class Store {
     return this.enqueue(() => this.run([() => bridge.resetOptions(id)]));
   }
 
-  blinkNow(): Promise<void> {
+  blinkNow = () => this.playNow(bridge.blinkNow);
+  breakNow = () => this.playNow(bridge.breakNow);
+
+  /** Plays on the real screen, after waiting edits are saved. */
+  private playNow(play: () => Promise<void>): Promise<void> {
     void this.flush();
-    return this.enqueue(() => this.run([async () => (await bridge.blinkNow(), bridge.get())]));
+    return this.enqueue(() => this.run([async () => (await play(), bridge.get())]));
   }
 
   private schedule(delayMs: number) {

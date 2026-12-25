@@ -3,7 +3,7 @@
 // then a heart on each picture to say which.
 import type { BlinkAnimation } from "../overlay/animations/types";
 import type { General } from "./bridge";
-import { h, toggle, type Control } from "./controls";
+import { h, setText, toggle, type Control } from "./controls";
 
 type Picked = Pick<General, "animation" | "rotate" | "favorites">;
 
@@ -69,8 +69,7 @@ export function buildPicker(list: BlinkAnimation<any>[], changes: Changes): Cont
         heart.hidden = !now.rotate;
         heart.setAttribute("aria-pressed", String(on));
       }
-      const text = now.rotate ? rotationNote(count) : "";
-      if (note.textContent !== text) note.textContent = text;
+      setText(note, now.rotate ? rotationNote(count) : "");
 
       const input = inputs.get(now.animation);
       for (const i of inputs.values()) i.checked = i === input;

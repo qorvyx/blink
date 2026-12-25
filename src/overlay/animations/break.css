@@ -1,0 +1,5 @@
+/* Whole layers move here, not parts of one drawing: over 20 seconds that spares WebKit from painting again. */
+.break { width: min(60cqw, 69.3cqh); aspect-ratio: 620 / 340; }
+.break svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.break-view { position: absolute; left: calc(100% * 30 / 620); top: calc(100% * 30 / 340); width: calc(100% * 560 / 620); height: calc(100% * 280 / 340); }
+.break-wipe { position: absolute; inset: 0; overflow: hidden; }

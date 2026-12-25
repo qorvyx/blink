@@ -132,7 +132,12 @@ button.quiet:hover { color: var(--ink); }
 .note { color: var(--muted); font-size: 13px; }
 .note:not(:empty) { margin-top: 6px; }
 .stack > .note { margin: -10px 0 0; }
+.stack > .note:first-child { margin-top: 0; }
 .stack > .note:empty { display: none; }
+.note strong { color: var(--ink); font-weight: 600; }
+.note button.quiet { min-height: 0; padding: 0; }
+.stack > .note.warning { margin-top: 0; padding: 8px 12px; border-radius: 7px; background: var(--warn-wash); color: var(--warn); }
+.field.found { border-radius: 4px; background: var(--iris-wash); box-shadow: 0 0 0 8px var(--iris-wash); }
 
 .field { display: grid; gap: 6px; }
 .field-head { display: flex; justify-content: space-between; gap: 12px; }
@@ -234,6 +239,11 @@ input[role="switch"]:disabled { opacity: 0.5; }
 button[aria-pressed="true"] { border-color: var(--iris); background: var(--iris-wash); box-shadow: inset 0 0 0 1px var(--iris); }
 
 .colors summary { padding: 4px 0; border-radius: 4px; }
+#smart-section summary { display: flex; align-items: baseline; gap: 8px; border-radius: 4px; }
+#smart-section summary::after { content: ""; align-self: center; width: 8px; height: 8px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0; rotate: 45deg; translate: 0 -2px; }
+#smart-section[open] summary::after { rotate: 225deg; translate: 0 2px; }
+#smart-section .stack { margin-top: 14px; }
+#smart-count { margin-left: auto; color: var(--muted); font-size: 13px; }
 .colors .stack { margin-top: 10px; }
 .color-row { display: grid; grid-template-columns: 40px 1fr 92px; align-items: center; gap: 10px; }
 input[type="color"] { width: 40px; height: 30px; padding: 2px; border: 1px solid var(--edge); border-radius: 7px; background: none; }
@@ -244,6 +254,23 @@ input.code { width: 100%; min-height: 30px; padding: 2px 8px; font-size: 13px; }
 
 .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .quick button { padding: 4px; }
+.quick.breaks { grid-template-columns: 1fr 1fr; }
+button:disabled { opacity: 0.55; pointer-events: none; }
+.stack > button { justify-self: start; }
+
+/* ---- Camera view; the blink test in it only with BLINK_ENV=dev ---- */
+.camera-view { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 24px); overflow-y: auto; padding: 16px 20px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); color: var(--ink); }
+.camera-view::backdrop { background: rgb(0 0 0 / 0.5); }
+.camera-view canvas { display: block; width: 100%; border-radius: 6px; background: var(--pupil); }
+.camera-view .picture-of-you { aspect-ratio: 4 / 3; max-height: 52vh; width: auto; margin: 12px auto 0; }
+.camera-view .picture-of-you.blinked { outline: 4px solid var(--iris); }
+.camera-count { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 10px 0; font-variant-numeric: tabular-nums; }
+.camera-count strong { font-size: 22px; font-weight: 600; }
+.camera-count span { color: var(--muted); }
+.blink-test { display: grid; gap: 8px; justify-items: start; margin: 12px 0 6px; }
+.blink-test output { color: var(--ink); font-size: 20px; font-weight: 600; }
+.blink-test output:empty { display: none; }
+.blink-test output.now { color: var(--iris); }
 
 /* Narrow: one column. The preview stays in view above what you change. */
 @media (max-width: 860px) {

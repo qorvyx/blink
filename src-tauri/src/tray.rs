@@ -7,9 +7,12 @@
 //! those would otherwise wait for the main thread.
 
 use crate::{
-    AppState, control,
+    AppState,
+    camera::Status,
+    control,
     overlay::{AnimationInfo, Pick, Preset},
     scheduler::Command,
+    settings::Smart,
 };
 use std::{
     sync::{Mutex, atomic::Ordering},
@@ -25,13 +28,36 @@ use tauri_plugin_opener::OpenerExt as _;
 /// The intervals to choose from, in seconds.
 const INTERVALS: &[u64] = &[10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600];
 
+/// A switch of smart mode in the menu.
+struct SmartSwitch {
+    id: &'static str,
+    label: &'static str,
+    /// Its place in the settings.
+    of: fn(&mut Smart) -> &mut bool,
+    /// Whether it can work on this system.
+    works: fn(&AppState) -> bool,
+}
+
+const SMART: &[SmartSwitch] = &[
+    SmartSwitch { id: "smart_fresh", label: "Fresh countdown when I'm back", of: |s| &mut s.fresh_start, works: |s| s.idle_supported },
+    SmartSwitch { id: "smart_long", label: "More often in long sessions", of: |s| &mut s.long_sessions, works: |s| s.idle_supported },
+    SmartSwitch { id: "smart_break", label: "Remind me to take a break", of: |s| &mut s.break_reminder, works: |s| s.idle_supported },
+    SmartSwitch { id: "smart_camera", label: "Count my blinks (camera)", of: |s| &mut s.count_blinks, works: AppState::camera_supported },
+    SmartSwitch { id: "smart_pause", label: "Wait for a pause", of: |s| &mut s.wait_for_pause, works: |s| s.idle_supported },
+    SmartSwitch { id: "smart_calls", label: "Quiet during calls and videos", of: |s| &mut s.quiet_in_calls, works: |_| true },
+];
+
 struct TrayItems {
     pause: CheckMenuItem<Wry>,
     quiet: CheckMenuItem<Wry>,
+    /// In the order of `SMART`.
+    smart: Vec<CheckMenuItem<Wry>>,
     autostart: CheckMenuItem<Wry>,
     /// "Remind every: 1 m", with the interval its title shows. Replaced
     /// when that changes: on Linux, a new title of a submenu never gets to the tray.
     every: Mutex<(u64, Submenu<Wry>)>,
+    /// Says that the camera is on. In the menu only while it is.
+    camera: CameraLine,
     /// The menus that come and go are inserted before this separator.
     look_end: PredefinedMenuItem<Wry>,
     /// Added once the overlay page has reported its animations. Never put an
@@ -42,6 +68,13 @@ struct TrayItems {
     menu: Menu<Wry>,
     /// The current animation's own menus (Size, Eyes, ...), rebuilt when it changes.
     option_menus: Mutex<Vec<OptionMenuUi>>,
+}
+
+const CAMERA_LINE: &str = "camera_on";
+
+struct CameraLine {
+    text: MenuItem<Wry>,
+    separator: PredefinedMenuItem<Wry>,
 }
 
 struct AnimationMenu {
@@ -70,6 +103,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let pause = CheckMenuItem::with_id(app, "pause", "Pause reminders", true, false, None::<&str>)?;
     let snooze = MenuItem::with_id(app, "snooze", "Pause for 30 minutes", true, None::<&str>)?;
     let quiet = CheckMenuItem::with_id(app, "quiet", "Quiet hours", true, settings.quiet_hours, None::<&str>)?;
+    let (smart_menu, smart) = smart_menu(app, settings.smart)?;
 
     let every = every_menu(app, current)?;
 
@@ -79,12 +113,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit Blink", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
     let look_end = sep()?;
+    let camera_text = MenuItem::with_id(app, CAMERA_LINE, "Camera on: counting blinks", false, None::<&str>)?;
+    let camera = CameraLine { text: camera_text, separator: sep()? };
 
     let menu = Menu::with_items(
         app,
         &[
             &open_settings, &sep()?,
-            &every, &blink_now, &skip, &pause, &snooze, &quiet, &sep()?,
+            &every, &blink_now, &skip, &pause, &snooze, &quiet, &smart_menu, &sep()?,
             // The animation's menus go here.
             &look_end,
             &autostart, &edit, &reload, &sep()?,
@@ -95,8 +131,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayItems {
         pause,
         quiet,
+        smart,
         autostart,
         every: Mutex::new((current, every)),
+        camera,
         look_end,
         animation_menu: Mutex::new(None),
         menu: menu.clone(),
@@ -121,6 +159,19 @@ fn every_menu(app: &AppHandle, secs: u64) -> tauri::Result<Submenu<Wry>> {
         menu.append(&CheckMenuItem::with_id(app, format!("every_{s}"), duration(s), true, s == secs, None::<&str>)?)?;
     }
     Ok(menu)
+}
+
+/// The filled "Smart mode" menu, and its items.
+fn smart_menu(app: &AppHandle, mut smart: Smart) -> tauri::Result<(Submenu<Wry>, Vec<CheckMenuItem<Wry>>)> {
+    let state = app.state::<AppState>();
+    let menu = Submenu::new(app, "Smart mode", true)?;
+    let mut items = Vec::new();
+    for switch in SMART {
+        let item = CheckMenuItem::with_id(app, switch.id, switch.label, (switch.works)(&state), *(switch.of)(&mut smart), None::<&str>)?;
+        menu.append(&item)?;
+        items.push(item);
+    }
+    Ok((menu, items))
 }
 
 /// Builds the Animation menu from the overlay page's list, replacing the old one.
@@ -315,7 +366,9 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
             control::send(app, Command::BlinkNow(Pick::Chosen));
         }
         id => {
-            if let Some(secs) = id.strip_prefix("every_").and_then(|s| s.parse::<u64>().ok()) {
+            if let Some(switch) = SMART.iter().find(|s| s.id == id) {
+                control::toggle_smart(app, switch.of);
+            } else if let Some(secs) = id.strip_prefix("every_").and_then(|s| s.parse::<u64>().ok()) {
                 control::set_interval(app, secs);
             }
         }
@@ -361,6 +414,31 @@ pub fn show_paused(app: &AppHandle) {
 pub fn show_quiet_hours(app: &AppHandle) {
     let on = app.state::<AppState>().settings.lock().unwrap().quiet_hours;
     let _ = app.state::<TrayItems>().quiet.set_checked(on);
+}
+
+pub fn show_smart(app: &AppHandle) {
+    let mut smart = app.state::<AppState>().settings.lock().unwrap().smart;
+    for (switch, item) in SMART.iter().zip(&app.state::<TrayItems>().smart) {
+        let _ = item.set_checked(*(switch.of)(&mut smart));
+    }
+}
+
+/// Shows at the top of the menu whether the camera is on.
+pub fn show_camera(app: &AppHandle) {
+    let on = matches!(app.state::<AppState>().camera.status(), Status::Counting | Status::TooSlow | Status::TooDark);
+    let items = app.state::<TrayItems>();
+    let line = &items.camera;
+    if items.menu.get(CAMERA_LINE).is_some() == on {
+        return;
+    }
+    let result = if on {
+        items.menu.insert_items(&[&line.text, &line.separator], 0)
+    } else {
+        items.menu.remove(&line.text).and_then(|()| items.menu.remove(&line.separator))
+    };
+    if let Err(e) = result {
+        log::warn!("could not update the camera line: {e}");
+    }
 }
 
 /// Shows what is really set: a click flips the tick even if the change failed.

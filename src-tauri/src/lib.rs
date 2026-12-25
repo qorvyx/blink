@@ -1,3 +1,4 @@
+mod camera;
 mod control;
 mod overlay;
 mod platform;
@@ -5,6 +6,7 @@ mod quiet;
 mod rotation;
 mod scheduler;
 mod settings;
+mod smart;
 mod tray;
 
 use std::{
@@ -31,24 +33,42 @@ pub struct AppState {
     /// "Pause reminders" is on. The scheduler keeps its own copy; this one is
     /// what the tray and the settings window show. Not saved: a restart resumes.
     pub paused: AtomicBool,
-    /// Whether this system can tell when you're away.
+    /// Whether this system can tell when you're away, and when there is input.
     pub idle_supported: bool,
+    /// Whether this system can tell about calls, videos or Do Not Disturb.
+    /// Found out each time the settings window opens.
+    pub calls_supported: AtomicBool,
     /// Why the last save failed, until one succeeds. See `control::change`.
     pub save_error: Mutex<Option<String>>,
+    /// Counts blinks with the webcam, while the scheduler wants it.
+    pub camera: camera::BlinkCounter,
     /// Counts the state snapshots sent to the settings window.
     pub revision: AtomicU64,
     /// Whether the overlay page is loaded. Never locked while calling into a
     /// window, because the main thread locks it too.
     pub overlay_page: Mutex<overlay::Page>,
     pub overlay_busy: AtomicBool,
+    /// What is on screen is a break; only means something while busy.
+    pub break_on_screen: AtomicBool,
     pub overlay_generation: AtomicU64,
     /// Held while a run starts (busy + new generation) and while a run is
     /// ended for a given generation, so a stale end can't hide a new run.
     pub overlay_lock: Mutex<()>,
 }
 
+impl AppState {
+    /// Whether blinks can be counted here. Without input events, the camera
+    /// would stay on when you're gone.
+    pub fn camera_supported(&self) -> bool {
+        camera::SUPPORTED && self.idle_supported
+    }
+}
+
 pub fn run() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("blink_lib=info")).init();
+    if camera::run_if_asked() {
+        return;
+    }
     platform::prepare_env();
 
     let app = tauri::Builder::default()
@@ -74,6 +94,10 @@ pub fn run() {
             control::settings_set_paused,
             control::settings_set_autostart,
             control::settings_blink_now,
+            control::settings_break_now,
+            control::settings_view_camera,
+            control::settings_camera_picture,
+            control::settings_save_blink_test,
             control::settings_close,
         ])
         .setup(|app| {
@@ -84,9 +108,12 @@ pub fn run() {
             // Always watch for idle when the platform can; whether it pauses
             // reminders is decided at reminder time from the current settings.
             let idle = Arc::new(AtomicBool::new(false));
-            let idle_supported = platform::spawn_idle_monitor(idle.clone(), settings.idle_after_secs * 1000);
-
             let (tx, rx) = mpsc::unbounded_channel();
+            let events = tx.clone();
+            let idle_supported = platform::spawn_idle_monitor(idle.clone(), settings.idle_after_secs * 1000, smart::SESSION_END, move |event| {
+                let _ = events.send(scheduler::Command::Input(event));
+            });
+
             app.manage(AppState {
                 settings: Mutex::new(settings),
                 settings_path,
@@ -96,10 +123,13 @@ pub fn run() {
                 rotation: Mutex::default(),
                 paused: AtomicBool::new(false),
                 idle_supported,
+                calls_supported: AtomicBool::new(false),
                 save_error: Mutex::new(None),
+                camera: camera::BlinkCounter::default(),
                 revision: AtomicU64::new(0),
                 overlay_page: Mutex::new(overlay::Page::Unloaded),
                 overlay_busy: AtomicBool::new(false),
+                break_on_screen: AtomicBool::new(false),
                 overlay_generation: AtomicU64::new(0),
                 overlay_lock: Mutex::new(()),
             });
@@ -108,6 +138,7 @@ pub fn run() {
             // of animations.
             overlay::load(app.handle())?;
             tray::create(app.handle())?;
+            camera::spawn(app.handle().clone());
             scheduler::spawn(app.handle().clone(), rx);
             Ok(())
         })

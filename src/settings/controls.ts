@@ -68,6 +68,24 @@ export function toggle(label: string, change: (on: boolean) => void): Control<bo
   };
 }
 
+/** For status texts: set only when it changes, so screen readers don't repeat it. */
+export function setText(el: HTMLElement, text: string) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** Marks an element with a class for a moment. */
+export function flash(el: HTMLElement, name: string, ms: number) {
+  el.classList.add(name);
+  setTimeout(() => el.classList.remove(name), ms);
+}
+
+/** A line of text about one or more controls, also read out with them. */
+export function describe(text: string | (Node | string)[], ...inputs: HTMLInputElement[]): HTMLParagraphElement {
+  const note = h("p", { class: "note", id: nextId() }, ...[text].flat());
+  for (const input of inputs) input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), note.id].filter(Boolean).join(" "));
+  return note;
+}
+
 export type Choice<T> = [label: string, value: T];
 
 /** Buttons for a few choices (radio buttons underneath): one row if they fit, else several even ones. */

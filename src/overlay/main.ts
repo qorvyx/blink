@@ -4,6 +4,7 @@
 // for a reminder and unloads it a little after, so it keeps no state.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { animations, DEFAULT_ANIMATION, mergedOptions } from "./animations";
+import { breakTime } from "./animations/break";
 import "./overlay.css";
 
 interface PlayRequest {
@@ -43,7 +44,7 @@ async function play(req: PlayRequest) {
   }
   const run = ++nextRun;
   activeRun = run;
-  const anim = animations[req.animation] ?? animations[DEFAULT_ANIMATION];
+  const anim = req.animation === breakTime.id ? breakTime : animations[req.animation] ?? animations[DEFAULT_ANIMATION];
   const started = performance.now();
   let error: string | null = null;
   const stages = req.screens.map(addStage);

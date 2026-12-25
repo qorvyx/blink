@@ -24,7 +24,9 @@ plays a short animation from time to time. You see it, you blink, and you carry 
 - **On every monitor.** The animation plays on all your screens at once.
 - **Your rhythm.** One reminder a minute to start with. Pick anything from 10 seconds to 1 hour in the tray menu, skip one, or pause for a while.
 - **Considerate.** It waits while you are away or the screen is locked, and follows the system's reduced motion setting.
-- **Private.** No account and no tracking.
+- **Smart mode**, if you want it: reminders that wait until you stop typing, stay quiet during calls and videos, come more often in long sessions, and a longer break to look into the distance. Only the fresh countdown when you come back is on from the start.
+- **Counts your blinks**, if you want it: with the webcam, Blink reminds you as soon as you haven't blinked for a few seconds, and leaves you alone while you do. Off until you turn it on.
+- **Private.** No account and no tracking. Camera pictures are looked at only on your PC and only in memory; they are never saved or sent. Blink goes online only to download the face model for counting blinks, once, after you turn that on.
 
 ![The settings window: a live preview, the animations to choose from, and their options](docs/images/settings.webp)
 
@@ -75,6 +77,27 @@ On Linux the file is `~/.config/app.blinkreminder.desktop/settings.json`:
 | `idle_after_secs` | how long without input counts as away |
 | `quiet_hours` | no reminders between `quiet_from` and `quiet_to` |
 | `quiet_from`, `quiet_to` | local time on a 24-hour clock, default `"22:00"` and `"08:00"`; may run over midnight |
+| `smart` | smart mode, see below; every switch but `fresh_start` is `false` by default |
+
+Inside `smart`:
+
+| key | meaning |
+|---|---|
+| `wait_for_pause` | not recommended, since you blink least when you're busy: a due reminder waits until you stop typing and moving the mouse for 3 seconds; at most 5 minutes |
+| `quiet_in_calls` | not recommended either: no reminders while an app keeps the screen on, or while Do Not Disturb is on |
+| `fresh_start` | the countdown starts again when you come back after being away for `idle_after_secs` and at least as long as the interval (or 5 minutes, if that is shorter) |
+| `long_sessions` | after 30 minutes at the screen the interval slowly shrinks, to two thirds after 2 hours; 5 minutes without input start a new session |
+| `break_reminder` | show a longer animation, the break, from time to time |
+| `break_every_secs` | seconds at the computer between breaks (300–3600, default 1200) |
+| `break_secs` | how long a break is (10–60, default 20), or 300 for a break away from the screen: then a 20-second animation tells you when to go |
+| `count_blinks` | count your blinks with the webcam, and remind you as soon as there is none for too long (see `blinks_per_minute`). The interval is then only used when the camera can't see your eyes. The camera, and its light, is on while you're at the computer; while it sees your face, you don't count as away, even without keyboard or mouse. It goes off when no reminder may come, say in quiet hours, behind a locked screen or in a call. It is let go when another program opens it |
+| `blinks_per_minute` | how often you want to blink at least (5–20, default 10): a reminder comes after a minute divided by this without a blink, so after 6 seconds with 10 |
+
+A break of 20 seconds every 20 minutes is commonly recommended by eye-care organizations, but the evidence that it helps is limited. Blink is not a medical device.
+
+Counting blinks needs a webcam that offers uncompressed (YUYV) pictures, as most do. The two models it uses, 5 MB together,
+are downloaded when they are first needed, to `~/.local/share/app.blinkreminder.desktop/models/`: [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) finds the face (MIT license),
+and [MediaPipe Face Mesh](https://huggingface.co/fernandotonon/QtMeshEditor-facemesh-onnx) finds the eyelids (Apache-2.0).
 
 </details>
 

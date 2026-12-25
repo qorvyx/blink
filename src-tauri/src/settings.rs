@@ -5,7 +5,7 @@
 use crate::quiet;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, fs, io, ops::RangeInclusive, path::Path};
+use std::{collections::HashSet, fs, io, ops::RangeInclusive, path::Path, time::Duration};
 
 /// Bump when the file format changes, and add a step to `migrate`.
 pub const SETTINGS_VERSION: u32 = 3;
@@ -16,6 +16,16 @@ pub const SETTINGS_VERSION: u32 = 3;
 pub const INTERVAL_SECS: RangeInclusive<u64> = 5..=3600;
 /// Allowed seconds without input before you count as away.
 pub const IDLE_AFTER_SECS: RangeInclusive<u32> = 10..=3600;
+/// Allowed seconds between breaks.
+pub const BREAK_EVERY_SECS: RangeInclusive<u64> = 300..=3600;
+/// Allowed seconds for a break, apart from `LONG_BREAK_SECS`.
+pub const BREAK_SECS: RangeInclusive<u64> = 10..=60;
+/// Allowed values of `Smart::blinks_per_minute`.
+pub const BLINKS_PER_MINUTE: RangeInclusive<u32> = 5..=20;
+/// The long break. Only its start is shown on screen.
+pub const LONG_BREAK_SECS: u64 = 300;
+/// The settings page says so too.
+const LONG_BREAK_SHOWN_SECS: u64 = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,6 +51,66 @@ pub struct Settings {
     pub quiet_hours: bool,
     pub quiet_from: String,
     pub quiet_to: String,
+    pub smart: Smart,
+}
+
+/// Smart mode: reminders that fit what you're doing. Each switch works alone.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Smart {
+    /// Hold a reminder back until you stop typing for a moment.
+    pub wait_for_pause: bool,
+    /// No reminders while an app keeps the screen on, or in Do Not Disturb.
+    pub quiet_in_calls: bool,
+    /// Start a new countdown when you come back to the computer.
+    pub fresh_start: bool,
+    /// Remind more often the longer you're at the computer.
+    pub long_sessions: bool,
+    pub break_reminder: bool,
+    /// Seconds at the computer between breaks.
+    pub break_every_secs: u64,
+    pub break_secs: u64,
+    /// Count blinks with the webcam, and remind you as soon as there's none for too long.
+    pub count_blinks: bool,
+    /// Too long is a minute divided by this.
+    pub blinks_per_minute: u32,
+}
+
+impl Default for Smart {
+    fn default() -> Self {
+        Self {
+            wait_for_pause: false,
+            quiet_in_calls: false,
+            fresh_start: true,
+            long_sessions: false,
+            break_reminder: false,
+            break_every_secs: 1200,
+            break_secs: 20,
+            count_blinks: false,
+            blinks_per_minute: 10,
+        }
+    }
+}
+
+impl Smart {
+    /// The longest time without a blink that is fine.
+    pub fn longest_gap(&self) -> Duration {
+        Duration::from_secs(60) / self.blinks_per_minute.max(1)
+    }
+
+    /// How long a break is on screen.
+    pub fn break_shown(&self) -> Duration {
+        Duration::from_secs(if self.break_secs == LONG_BREAK_SECS { LONG_BREAK_SHOWN_SECS } else { self.break_secs })
+    }
+
+    fn sanitize(&mut self) {
+        self.break_every_secs = self.break_every_secs.clamp(*BREAK_EVERY_SECS.start(), *BREAK_EVERY_SECS.end());
+        self.break_secs = match self.break_secs {
+            LONG_BREAK_SECS.. => LONG_BREAK_SECS,
+            secs => secs.clamp(*BREAK_SECS.start(), *BREAK_SECS.end()),
+        };
+        self.blinks_per_minute = self.blinks_per_minute.clamp(*BLINKS_PER_MINUTE.start(), *BLINKS_PER_MINUTE.end());
+    }
 }
 
 /// Why `Settings::try_load` failed.
@@ -75,6 +145,7 @@ impl Default for Settings {
             quiet_hours: false,
             quiet_from: "22:00".into(),
             quiet_to: "08:00".into(),
+            smart: Smart::default(),
         }
     }
 }
@@ -270,6 +341,7 @@ impl Settings {
     pub fn sanitize(&mut self) {
         self.interval_secs = self.interval_secs.clamp(*INTERVAL_SECS.start(), *INTERVAL_SECS.end());
         self.idle_after_secs = self.idle_after_secs.clamp(*IDLE_AFTER_SECS.start(), *IDLE_AFTER_SECS.end());
+        self.smart.sanitize();
         let default = Self::default();
         for (name, time, default) in
             [("quiet_from", &mut self.quiet_from, default.quiet_from), ("quiet_to", &mut self.quiet_to, default.quiet_to)]
@@ -317,6 +389,33 @@ mod tests {
         assert!(s.is_quiet(23 * 60) && s.is_quiet(0) && !s.is_quiet(12 * 60));
         s.quiet_hours = false;
         assert!(!s.is_quiet(23 * 60));
+    }
+
+    #[test]
+    fn smart_mode_is_nearly_off_and_its_times_are_limited() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.smart, Smart::default());
+        let on = |s: &Smart| s.wait_for_pause || s.quiet_in_calls || s.long_sessions || s.break_reminder || s.count_blinks;
+        assert!(!on(&s.smart) && s.smart.fresh_start);
+
+        let s: Settings = serde_json::from_str(r#"{ "smart": { "fresh_start": false, "break_every_secs": 10 } }"#).unwrap();
+        let s = s.migrate().sanitized();
+        assert_eq!(s.smart, Smart { fresh_start: false, break_every_secs: 300, ..Smart::default() });
+
+        let per_minute = |blinks| {
+            let mut smart = Smart { blinks_per_minute: blinks, ..Smart::default() };
+            smart.sanitize();
+            smart.blinks_per_minute
+        };
+        assert_eq!([0, 5, 15, 20, 999].map(per_minute), [5, 5, 15, 20, 20]);
+
+        let break_secs = |secs| {
+            let mut smart = Smart { break_secs: secs, ..Smart::default() };
+            smart.sanitize();
+            (smart.break_secs, smart.break_shown().as_secs())
+        };
+        assert_eq!([0, 10, 45, 60].map(break_secs), [(10, 10), (10, 10), (45, 45), (60, 60)]);
+        assert_eq!([61, 299, 300, 9999].map(break_secs), [(60, 60), (60, 60), (300, 20), (300, 20)]);
     }
 
     #[test]

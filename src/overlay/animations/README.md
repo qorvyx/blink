@@ -13,7 +13,7 @@ animations/
     scene.ts        Scene: speed, timing, blinks, play everything, clean up
     motion.ts       EASE curves, Key/track, blinkTrack/shutTrack/whileShut/fadeTrack/glanceTrack,
                     repeated(), NATURAL rhythm
-    svg.ts          svg(), pivot(), hinge(), hinged(), gradient(), inked(), nextId(), segments(), starPath()
+    svg.ts          svg(), pivot(), hinge(), hinged(), gradient(), inked(), nextId(), segments(), polyline(), starPath()
     color.ts        mix(), darker(), lighter(), faded(): shades of the user's colours
     layout.ts       div(), place() at a screen spot, pinBottom() on the bottom edge,
                     fitWidth() to keep a big drawing on the screen
@@ -25,6 +25,7 @@ animations/
   peacock.ts, snail.ts, octopus.ts, chameleon.ts   more creatures
   dragon-eye.ts, eclipse.ts, flower.ts, shell.ts, night-house.ts   big drawn scenes
   dark-eyes.ts, dots.ts, eyelids.ts
+  break.ts  break.css       the longer animation of a break; not in the list, so nobody picks it
   eyes/             the "Eye icons" group: one engine, many styles (`dots.ts` is in the
                     group too, but has its own timeline)
     engine.ts       entrance, look-around, blinks, exit, and the Size, Number of eyes,

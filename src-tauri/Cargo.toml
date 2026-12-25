@@ -32,6 +32,15 @@ webkit2gtk = { version = "2.0", features = ["v2_34"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# Counting blinks: runs the two models, and reads the webcam.
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+libc = "0.2"
+# Starting the process that counts, and downloading the models for it.
+tokio = { version = "1", features = ["process", "io-util"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
 
 [profile.release]
 codegen-units = 1
@@ -39,3 +48,12 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# The models' arithmetic: "s" makes it about twice as slow.
+[profile.release.package]
+rten.opt-level = 3
+rten-base.opt-level = 3
+rten-gemm.opt-level = 3
+rten-simd.opt-level = 3
+rten-tensor.opt-level = 3
+rten-vecmath.opt-level = 3

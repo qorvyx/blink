@@ -13,6 +13,10 @@
     "allow-settings-set-paused",
     "allow-settings-set-autostart",
     "allow-settings-blink-now",
+    "allow-settings-break-now",
+    "allow-settings-view-camera",
+    "allow-settings-camera-picture",
+    "allow-settings-save-blink-test",
     "allow-settings-close"
   ]
 }

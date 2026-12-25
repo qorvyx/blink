@@ -12,6 +12,10 @@ fn main() {
         "settings_set_paused",
         "settings_set_autostart",
         "settings_blink_now",
+        "settings_break_now",
+        "settings_view_camera",
+        "settings_camera_picture",
+        "settings_save_blink_test",
         "settings_close",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("tauri build script failed");
